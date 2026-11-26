@@ -159,8 +159,14 @@ fn blame_body(handle: AppHandle, switcher: TabSwitcher) -> impl IntoElement {
                 .map(|target| plan(s, &target))
                 .unwrap_or_default()
         });
-        if next != tick_current.get() {
-            tick_current.set(next);
+        // The write above bumps the revision, and a binding it re-runs can
+        // dispose this pane while the tick still runs: the plan reads as
+        // gone then, and the tick stops instead of panicking.
+        let Some(held) = tick_current.try_get() else {
+            return;
+        };
+        if next != held {
+            tick_current.try_set(next);
         }
     });
 

@@ -342,8 +342,14 @@ pub fn stash_pane(handle: AppHandle) -> impl IntoElement {
             fetch_cold_stashes(s);
             stash_rows(s)
         });
-        if *tick_window.get().0 != rows {
-            tick_window.set(StashWindow(Arc::new(rows)));
+        // The write above bumps the revision, and a binding it re-runs can
+        // dispose this pane while the tick still runs: a window whose owner
+        // went reads as gone, and the tick stops instead of panicking.
+        let Some(held) = tick_window.try_get() else {
+            return;
+        };
+        if *held.0 != rows {
+            tick_window.try_set(StashWindow(Arc::new(rows)));
         }
     });
 

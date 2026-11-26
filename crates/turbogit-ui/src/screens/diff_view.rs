@@ -520,8 +520,13 @@ pub fn preview_pane(handle: AppHandle) -> impl IntoElement {
     let tick_current = current;
     set_interval(Duration::from_millis(TICK_MS), move || {
         let next = tick.peek(preview_target);
-        if next != tick_current.get() {
-            tick_current.set(next);
+        // Same rule as the comparison's own tick: a tick can outlive the
+        // pane it was made for, and a disposed signal reads as gone.
+        let Some(held) = tick_current.try_get() else {
+            return;
+        };
+        if next != held {
+            tick_current.try_set(next);
         }
     });
     let t = theme();
@@ -586,15 +591,22 @@ pub fn render_target(
     let tick_window = window;
     set_interval(Duration::from_millis(TICK_MS), move || {
         let next = tick.update_with(|s| plan(s, &tick_target, tick_change.clone()));
-        if next.key != tick_window.get().key
-            || next.rows != tick_window.get().rows
-            || next.stats != tick_window.get().stats
-            || next.waiting != tick_window.get().waiting
-            || next.empty != tick_window.get().empty
-            || next.failure != tick_window.get().failure
-            || next.conflicted != tick_window.get().conflicted
+        // The write above bumps the revision, and a binding it re-runs can
+        // take this pane down while the tick still runs (the preview
+        // rebuilding around a moved selection is the common one): the
+        // window reads as gone then, and the tick stops instead of panicking.
+        let Some(held) = tick_window.try_get() else {
+            return;
+        };
+        if next.key != held.key
+            || next.rows != held.rows
+            || next.stats != held.stats
+            || next.waiting != held.waiting
+            || next.empty != held.empty
+            || next.failure != held.failure
+            || next.conflicted != held.conflicted
         {
-            tick_window.set(DiffWindow(Arc::new(next)));
+            tick_window.try_set(DiffWindow(Arc::new(next)));
         }
     });
 

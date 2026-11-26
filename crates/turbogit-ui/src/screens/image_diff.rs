@@ -180,8 +180,14 @@ fn image_side(handle: AppHandle, target: DiffTarget, meta: FileMeta) -> AnyEleme
     let tick_window = window;
     set_interval(Duration::from_millis(TICK_MS), move || {
         let next = tick.update_with(|s| pane_of(s, &tick_target, &tick_meta, PaneFlavour::Image));
-        if next != tick_window.get() {
-            tick_window.set(next);
+        // The write above bumps the revision, and a binding it re-runs can
+        // dispose this pane while the tick still runs: a window whose owner
+        // went reads as gone, and the tick stops instead of panicking.
+        let Some(held) = tick_window.try_get() else {
+            return;
+        };
+        if next != held {
+            tick_window.try_set(next);
         }
     });
 
@@ -259,8 +265,12 @@ fn binary_side(handle: AppHandle, target: DiffTarget, meta: FileMeta) -> AnyElem
     let tick_window = window;
     set_interval(Duration::from_millis(TICK_MS), move || {
         let next = tick.update_with(|s| pane_of(s, &tick_target, &tick_meta, PaneFlavour::Binary));
-        if next != tick_window.get() {
-            tick_window.set(next);
+        // As in `image_side`: the tick's own write can dispose this pane.
+        let Some(held) = tick_window.try_get() else {
+            return;
+        };
+        if next != held {
+            tick_window.try_set(next);
         }
     });
     let t = theme();

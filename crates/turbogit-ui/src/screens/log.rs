@@ -127,9 +127,14 @@ pub fn log_screen(handle: AppHandle, _switcher: TabSwitcher) -> impl IntoElement
             ensure_log_data(s, retry_empty);
             s.sync_log_display()
         });
-        tick_display.set(DisplayWindow(arc));
+        // The write above bumps the revision, and a binding it re-runs can
+        // dispose this surface while the tick still runs: a display whose
+        // owner went reads as gone, and the tick stops instead of panicking.
+        if !tick_display.try_set(DisplayWindow(arc)) {
+            return;
+        }
         let snapshot = tick.peek(FilterSnapshot::of);
-        tick_filters.set(snapshot);
+        tick_filters.try_set(snapshot);
         serve_scroll_intents(&tick, &tick_display, &tick_list);
     });
 
