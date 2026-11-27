@@ -47,8 +47,9 @@ pub struct Selection {
 
 /// Compose `patch` down to the selected hunks of `selection`, as the value it
 /// already is. Hunk boundaries are the value's structure, the counts in a
-/// `@@` header are arithmetic on the kept lines, and a line's kind is a field,
-/// not a prefix character to strip (`ADR-0022`, retiring `ADR-0013`'s
+/// `@@` header are arithmetic on the kept lines, a hunk's new-side start is
+/// the old one plus what the kept hunks before it add, and a line's kind is a
+/// field, not a prefix character to strip (`ADR-0022`, retiring `ADR-0013`'s
 /// raw-text composition).
 ///
 /// `direction` is which way the composed patch will be applied to the index,
@@ -63,41 +64,53 @@ pub fn compose(patch: &Patch, selection: &Selection, direction: ApplyDirection) 
         .files
         .iter()
         .filter_map(|file| {
-            let hunks: Vec<PatchHunk> = file
-                .hunks
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, hunk)| {
-                    let kept = match selection.hunks.get(&idx)? {
-                        HunkSelection::Whole => hunk.lines.clone(),
-                        HunkSelection::Lines(lines) if !lines.is_empty() => {
-                            filter_lines(&hunk.lines, &Filter::Lines(lines), direction)
-                        }
-                        HunkSelection::Chars { ord, start, end } => filter_lines(
-                            &hunk.lines,
-                            &Filter::Chars {
-                                ord: *ord,
-                                start: *start,
-                                end: *end,
-                            },
-                            direction,
-                        ),
-                        HunkSelection::Lines(_) => return None,
-                    };
-                    if kept.is_empty() {
-                        return None;
+            let mut hunks: Vec<PatchHunk> = Vec::new();
+            // What the hunks before this one add to the post-image, as the
+            // original patch numbers it and as the composed one does. The two
+            // differ wherever a hunk was dropped or trimmed, and a hunk's
+            // new-side start has to follow the composed one: libgit2 applies
+            // at the declared position and refuses the offset git searches
+            // for on its own.
+            let mut original_shift: i64 = 0;
+            let mut kept_shift: i64 = 0;
+            for (idx, hunk) in file.hunks.iter().enumerate() {
+                let hunk_shift = hunk.new_count as i64 - hunk.old_count as i64;
+                let kept = match selection.hunks.get(&idx) {
+                    Some(HunkSelection::Whole) => hunk.lines.clone(),
+                    Some(HunkSelection::Lines(lines)) if !lines.is_empty() => {
+                        filter_lines(&hunk.lines, &Filter::Lines(lines), direction)
                     }
-                    let (old_count, new_count) = body_line_counts(&kept);
-                    Some(PatchHunk {
-                        old_start: hunk.old_start,
-                        old_count,
-                        new_start: hunk.new_start,
-                        new_count,
-                        heading: hunk.heading.clone(),
-                        lines: kept,
-                    })
-                })
-                .collect();
+                    Some(HunkSelection::Chars { ord, start, end }) => filter_lines(
+                        &hunk.lines,
+                        &Filter::Chars {
+                            ord: *ord,
+                            start: *start,
+                            end: *end,
+                        },
+                        direction,
+                    ),
+                    Some(HunkSelection::Lines(_)) | None => {
+                        original_shift += hunk_shift;
+                        continue;
+                    }
+                };
+                if kept.is_empty() {
+                    original_shift += hunk_shift;
+                    continue;
+                }
+                let (old_count, new_count) = body_line_counts(&kept);
+                let new_start = hunk.new_start as i64 - (original_shift - kept_shift);
+                hunks.push(PatchHunk {
+                    old_start: hunk.old_start,
+                    old_count,
+                    new_start: new_start.max(0) as usize,
+                    new_count,
+                    heading: hunk.heading.clone(),
+                    lines: kept,
+                });
+                original_shift += hunk_shift;
+                kept_shift += new_count as i64 - old_count as i64;
+            }
             if hunks.is_empty() {
                 return None;
             }

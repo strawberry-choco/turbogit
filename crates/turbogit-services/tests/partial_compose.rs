@@ -108,9 +108,16 @@ fn unselected_deletions_demote_to_context() {
 }
 
 #[test]
-fn selecting_every_changed_line_reproduces_original_hunk_text() {
-    let patch = compose_patch(&three_hunk_diff(), &selected_lines(2, &[0, 1]));
-    assert_eq!(patch, format!("{FILE_META}{HUNK_2}"));
+fn selecting_every_changed_line_reproduces_the_whole_patch() {
+    // Every hunk is kept, so nothing moves and the text is the input's.
+    let mut selection = Selection::default();
+    for (hunk, lines) in [(0, &[0, 1, 2][..]), (1, &[0, 1][..]), (2, &[0, 1][..])] {
+        selection
+            .hunks
+            .insert(hunk, HunkSelection::Lines(lines.iter().copied().collect()));
+    }
+    let patch = compose_patch(&three_hunk_diff(), &selection);
+    assert_eq!(patch, three_hunk_diff());
 }
 
 #[test]
@@ -146,4 +153,86 @@ const RECOUNT_KEEP_FIRST_DEL: &str = "diff --git a/code.rs b/code.rs\nindex 2d9e
 fn dropped_addition_recounts_the_new_side_of_the_header() {
     let patch = compose_patch(RECOUNT_DIFF, &selected_lines(0, &[0]));
     assert_eq!(patch, RECOUNT_KEEP_FIRST_DEL);
+}
+
+/// The same story for the new-side *start*: a dropped hunk's lines are not in
+/// the composed patch, so every later hunk's post-image start sits back by
+/// what that hunk added. Git searches for the hunk and reports an offset;
+/// libgit2 applies where the header says and fails the whole stage.
+#[test]
+fn a_dropped_hunk_moves_the_start_of_every_later_hunk() {
+    let patch = compose_patch(&three_hunk_diff(), &whole_hunk(1));
+    let header = patch
+        .lines()
+        .find(|line| line.starts_with("@@"))
+        .expect("the kept hunk keeps its header");
+    assert_eq!(
+        header, "@@ -12,5 +12,5 @@ fn helper() {",
+        "hunk 0 added one line, so the second hunk's new side starts at 12:\n{patch}"
+    );
+
+    // And a dropped hunk that only removed lines moves the start the other way.
+    let deleted_first: String = [
+        "diff --git a/x.txt b/x.txt\n",
+        "--- a/x.txt\n",
+        "+++ b/x.txt\n",
+        "@@ -1,4 +1,2 @@\n",
+        " keep\n",
+        "-gone one\n",
+        "-gone two\n",
+        "@@ -10,3 +8,3 @@\n",
+        " alpha\n",
+        "-beta\n",
+        "+BETA\n",
+        " gamma\n",
+    ]
+    .concat();
+    let patch = compose_patch(&deleted_first, &whole_hunk(1));
+    let header = patch
+        .lines()
+        .find(|line| line.starts_with("@@"))
+        .expect("the kept hunk keeps its header");
+    assert_eq!(
+        header, "@@ -10,3 +10,3 @@",
+        "the dropped hunk removed two lines, so the new side starts at 10:\n{patch}"
+    );
+}
+
+/// A kept hunk can still shrink: selecting one of its three additions leaves
+/// the next hunk two lines closer to the top of the file.
+#[test]
+fn a_trimmed_hunk_moves_the_start_of_every_later_hunk() {
+    let three_adds: String = [
+        "diff --git a/x.txt b/x.txt\n",
+        "--- a/x.txt\n",
+        "+++ b/x.txt\n",
+        "@@ -1,3 +1,6 @@\n",
+        " alpha\n",
+        "+one\n",
+        "+two\n",
+        "+three\n",
+        " beta\n",
+        " gamma\n",
+        "@@ -10,3 +13,3 @@\n",
+        " delta\n",
+        "-epsilon\n",
+        "+EPSILON\n",
+        " zeta\n",
+    ]
+    .concat();
+    let mut selection = Selection::default();
+    selection
+        .hunks
+        .insert(0, HunkSelection::Lines([0].into_iter().collect()));
+    selection.hunks.insert(1, HunkSelection::Whole);
+    let patch = compose_patch(&three_adds, &selection);
+    let headers: Vec<&str> = patch
+        .lines()
+        .filter(|line| line.starts_with("@@"))
+        .collect();
+    assert_eq!(
+        headers,
+        vec!["@@ -1,3 +1,4 @@", "@@ -10,3 +11,3 @@"],
+        "the second hunk moves up by the two additions the first one dropped:\n{patch}"
+    );
 }

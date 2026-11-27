@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use support::{Project, commit_tab, open_group, seeded_repo, staged_patch};
+use support::{Project, commit_tab, local_patch, open_group, seeded_repo, staged_patch};
 
 mod support;
 
@@ -140,6 +140,89 @@ fn a_drag_stages_the_character_range_and_nothing_else() {
     assert!(
         WIDE_ADD.contains(staged_line) && !staged_line.is_empty(),
         "the staged bytes are a slice of the dragged line, got {staged_line:?}"
+    );
+}
+
+/// The new-side number of the line whose text is `needle`, read off the patch.
+fn new_line_of(patch: &str, needle: &str) -> usize {
+    let mut new_no = 0usize;
+    for line in patch.lines() {
+        if line.starts_with("@@") {
+            let start = line
+                .split(" +")
+                .nth(1)
+                .and_then(|at| at.split(',').next())
+                .and_then(|at| at.parse::<usize>().ok())
+                .expect("a hunk header names its new-side start");
+            new_no = start;
+            continue;
+        }
+        let (kind, text) = line.split_at(1);
+        match kind {
+            "+" | " " => {
+                if text.trim() == needle {
+                    return new_no;
+                }
+                new_no += 1;
+            }
+            _ => {}
+        }
+    }
+    panic!("{needle:?} is not a line of:\n{patch}")
+}
+
+/// Two hunks, and only the second one's first line is clicked. The composed
+/// patch leaves the earlier hunk out, so its new-side numbering has to move
+/// back by what that hunk added: libgit2 applies where the hunk says it is
+/// and refuses the search git does on its own.
+#[test]
+fn a_line_checkbox_stages_across_a_dropped_earlier_hunk() {
+    let project = Project::new();
+    let repo = seeded_repo(project.path(), "alpha");
+    let base: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(repo.join("lines.txt"), &base).unwrap();
+    git(&repo, &["add", "lines.txt"]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+    let mut work = String::new();
+    for (at, line) in base.lines().enumerate() {
+        work.push_str(line);
+        work.push('\n');
+        if at == 1 {
+            work.push_str("top insert\n");
+        }
+        if at == 9 {
+            for n in 0..5 {
+                work.push_str(&format!("middle insert {n}\n"));
+            }
+        }
+    }
+    std::fs::write(repo.join("lines.txt"), &work).unwrap();
+
+    let mut app = commit_tab(project.path(), std::slice::from_ref(&repo));
+    open_group(&mut app, "alpha");
+    app.press("id:changes:row:alpha:lines.txt")
+        .expect("the row previews");
+    app.wait_for("id:diff:list").expect("the rows paint");
+
+    let at = new_line_of(&local_patch(&repo), "middle insert 0");
+    app.press(&format!("id:diff:check:{at}"))
+        .expect("the line's checkbox presses");
+    app.wait_until(
+        "the clicked line lands in the index",
+        std::time::Duration::from_secs(15),
+        |_| staged_patch(&repo).contains("+middle insert 0"),
+    )
+    .unwrap();
+
+    let staged = staged_patch(&repo);
+    assert!(
+        !staged.contains("+top insert"),
+        "the hunk before the click stays out of the index:\n{staged}"
+    );
+    assert_eq!(
+        added_lines(&staged),
+        vec!["middle insert 0".to_owned()],
+        "only the clicked line is staged:\n{staged}"
     );
 }
 
