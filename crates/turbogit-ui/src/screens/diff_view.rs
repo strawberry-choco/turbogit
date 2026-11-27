@@ -524,6 +524,14 @@ pub fn render_target(
         let Some(held) = tick_window.try_get() else {
             return;
         };
+        // A stage refreshes every read, so the comparison the pane is painting
+        // spends one tick `Waiting` on the answer git is running again. Swapping
+        // in that window puts the placeholder over rows the pane already holds,
+        // and the list comes back as a new one at its first row. A click deep in
+        // a long file then jumps to the top.
+        if next.waiting && next.key == held.key && !held.rows.is_empty() {
+            return;
+        }
         if next.key != held.key
             || next.rows != held.rows
             || next.stats != held.stats
@@ -725,7 +733,10 @@ fn diff_toolbar(
         let data = window.get();
         (data.stats.0, data.stats.1)
     };
-    let total_hunks = move || window.get().hunk_count;
+    // A `get` while this toolbar is built subscribes the pane around it, and
+    // every answer then makes that pane again, so the state is read here as a
+    // binding instead.
+    let no_hunks = move || window.get().hunk_count == 0;
     view()
         .flex_row()
         .items_center()
@@ -753,7 +764,7 @@ fn diff_toolbar(
         )
         .child(icon_button(
             IconButtonProps::new("‹", "Previous hunk")
-                .disabled(total_hunks() == 0)
+                .disabled_if(no_hunks)
                 .test_id(&test_ids::diff("prev"))
                 .on_press(move || {
                     step_hunk(
@@ -768,7 +779,7 @@ fn diff_toolbar(
         ))
         .child(icon_button(
             IconButtonProps::new("›", "Next hunk")
-                .disabled(total_hunks() == 0)
+                .disabled_if(no_hunks)
                 .test_id(&test_ids::diff("next"))
                 .on_press(move || {
                     step_hunk(

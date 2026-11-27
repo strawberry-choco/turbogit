@@ -41,6 +41,8 @@ pub struct IconButtonProps {
     pub accessibility_label: SharedString,
     pub size: ControlSize,
     pub disabled: bool,
+    /// Read live, for a disabled state that follows a signal.
+    pub disabled_of: Option<std::rc::Rc<dyn Fn() -> bool>>,
     /// A toggled trigger.
     pub selected: bool,
     pub on_press: Option<Box<dyn Fn() + 'static>>,
@@ -54,6 +56,7 @@ impl IconButtonProps {
             accessibility_label: accessibility_label.into(),
             size: ControlSize::default(),
             disabled: false,
+            disabled_of: None,
             selected: false,
             on_press: None,
             test_id: None,
@@ -67,6 +70,11 @@ impl IconButtonProps {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    pub fn disabled_if(mut self, disabled: impl Fn() -> bool + 'static) -> Self {
+        self.disabled_of = Some(std::rc::Rc::new(disabled));
         self
     }
 
@@ -106,6 +114,8 @@ pub fn icon_button(props: IconButtonProps) -> impl IntoElement {
         ControlSize::Regular => data::ICON_MD,
         ControlSize::Large => data::ICON_LG,
     };
+    let static_disabled = props.disabled;
+    let disabled_of = props.disabled_of.clone();
     let mut inner = view()
         .role(AccessibilityRole::Button)
         .optional_label(Some(props.accessibility_label.clone()))
@@ -113,7 +123,7 @@ pub fn icon_button(props: IconButtonProps) -> impl IntoElement {
             selected: props.selected,
             ..AccessibilityState::default()
         })
-        .disabled(props.disabled)
+        .disabled(move || disabled_of.as_ref().map_or(static_disabled, |read| read()))
         .flex_row()
         .items_center()
         .justify_center()
