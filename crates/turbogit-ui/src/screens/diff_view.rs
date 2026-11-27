@@ -1406,7 +1406,6 @@ fn changed_row(
 ) -> AnyElement {
     let t = theme();
     let accent = t.accent;
-    let accent_ink = t.muted_foreground;
     let number = if add { new_no } else { old_no };
     let label_len = label.chars().count();
     let staged_ink = match (add, staged) {
@@ -1547,17 +1546,6 @@ fn changed_row(
                 .text_color(staged_ink)
                 .flex_1(),
         );
-    if let Some(suffix) = match staged {
-        Some(true) => Some("staged"),
-        Some(false) => Some("unstaged"),
-        None => None,
-    } {
-        row = row.child(
-            text(suffix)
-                .text_size(px(data::TYPE_CHIP))
-                .text_color(accent_ink),
-        );
-    }
     if add {
         row = row
             .on_press_down(move |event: &PressEvent| {
