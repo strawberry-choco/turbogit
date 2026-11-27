@@ -66,7 +66,7 @@ test("lane 7: scrolling a 20k line diff keeps the rows and the staged line", asy
 test("lane 3: staging from a large diff names the hunk and the line", async () => {
   const app = await bigDiff();
   await app.press("id:diff:stage-hunk:0");
-  await app.waitFor("text:/· staged/", SLOW);
+  await app.waitFor("label:/\\(staged\\)/", SLOW);
   await app.waitFor("id:diff:stage-hunk:1", SLOW);
   await app.screenshot(`${SHOTS}/n3-diff-stage.png`);
 });

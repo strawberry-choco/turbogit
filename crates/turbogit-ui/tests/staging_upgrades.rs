@@ -1,8 +1,8 @@
 //! The staged-state upgrades of the staging pane, ported from the egui
-//! `staging_upgrades` suite: hunk headers name their own staged state, a
-//! half-staged hunk names itself part, revealing context never changes which
-//! hunk a stage button stages, the list carries no staging sections, and an
-//! untracked file's gutter stages a hunk end to end.
+//! `staging_upgrades` suite: a hunk's rows name their own staged state and
+//! its header names none, revealing context never changes which hunk a stage
+//! button stages, the list carries no staging sections, and an untracked
+//! file's gutter stages a hunk end to end.
 
 use std::path::{Path, PathBuf};
 
@@ -41,15 +41,8 @@ fn open_diff(project: &Project, repo: &Path) -> support::Mounted {
     app
 }
 
-fn says(app: &support::Mounted, needle: &str) -> bool {
-    app.screen()
-        .texts()
-        .iter()
-        .any(|text| text.contains(needle))
-}
-
 #[test]
-fn hunk_headers_name_their_own_staged_state() {
+fn a_staged_hunk_says_so_on_its_rows_and_not_on_its_header() {
     let project = Project::new();
     let repo = repo(&project, "alpha");
     seed_two_hunk_edit(&repo);
@@ -63,60 +56,20 @@ fn hunk_headers_name_their_own_staged_state() {
     )
     .unwrap();
     app.wait_until(
-        "the hunk headers name their own state",
+        "the hunk's rows report the stage",
         std::time::Duration::from_secs(15),
-        |screen| {
-            let text = screen.texts().join("\n");
-            text.contains("· staged") && text.contains("· not staged")
-        },
+        |screen| screen.matches("label:/\\(staged\\)/").unwrap_or(false),
     )
     .unwrap();
 
+    // The checkbox carries the state the header used to spell out.
     let text = app.screen().texts().join("\n");
-    for removed in ["hunk staged", "hunks staged", "· local", "· index"] {
+    for removed in ["· staged", "· not staged", "· part"] {
         assert!(
             !text.contains(removed),
-            "`{removed}` is not a state the header may name, got:\n{text}"
+            "`{removed}` is no longer a header state, got:\n{text}"
         );
     }
-}
-
-#[test]
-fn a_partially_staged_hunk_names_itself_part() {
-    let project = Project::new();
-    let repo = repo(&project, "alpha");
-    std::fs::write(
-        repo.join("code.rs"),
-        "fn main() {\n    let alpha = 1;\n    let beta = 2;\n    let gamma = 3;\n}\n",
-    )
-    .unwrap();
-    git(&repo, &["add", "code.rs"]);
-    git(&repo, &["commit", "-q", "-m", "code"]);
-    std::fs::write(
-        repo.join("code.rs"),
-        "fn main() {\n    let ALPHA = 1;\n    let beta = 2;\n    let GAMMA = 3;\n}\n",
-    )
-    .unwrap();
-
-    let mut app = open_diff(&project, &repo);
-    app.press("id:diff:del:2").unwrap();
-    app.wait_until(
-        "the line stage reaches the index",
-        std::time::Duration::from_secs(15),
-        |_| staged_patch(&repo).contains("-    let alpha = 1;"),
-    )
-    .unwrap();
-    app.wait_until(
-        "the one hunk on screen names itself part",
-        std::time::Duration::from_secs(15),
-        |screen| screen.texts().iter().any(|text| text.contains("· part")),
-    )
-    .unwrap();
-    assert!(
-        !says(&app, "· staged") || says(&app, "· part"),
-        "a hunk holding both states is `part`, never wholly `staged`: {:?}",
-        app.screen().texts()
-    );
 }
 
 #[test]

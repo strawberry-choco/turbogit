@@ -72,11 +72,9 @@ test("lane 3: stage one line, then a hunk, then a whole file", async () => {
   await app.waitFor("text:/hunk 1\\/2/", SLOW);
 
   await app.press("id:diff:stage-hunk:1");
-  await app.waitFor("text:/· staged/", SLOW);
+  await app.waitFor("label:/\\(staged\\)/", SLOW);
 
   await app.press("id:diff:del:2");
-  await app.waitFor("text:/· part/", SLOW);
-
   await rows(app, "Stage all of lines.txt (partially staged)");
   await app.press("label:Stage all of lines.txt (partially staged)");
   await app.waitFor("label:Unstage lines.txt (staged)", SLOW);
