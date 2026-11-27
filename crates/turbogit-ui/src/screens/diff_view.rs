@@ -61,7 +61,6 @@ enum RowData {
     Hunk {
         text: String,
         hunk: usize,
-        changed: usize,
     },
     Context {
         text: String,
@@ -232,7 +231,6 @@ fn rows_for(
         granular::preview_status(state, Some(change)) == ChangeStatus::Conflicted
     });
     let mut rows: Vec<RowData> = Vec::new();
-    let mut hunk_lines: Vec<usize> = vec![0; model.hunk_count()];
     let gaps = model.gaps();
     let gap_before: HashMap<usize, u32> = gaps
         .gaps
@@ -253,7 +251,6 @@ fn rows_for(
                     rows.push(RowData::Hunk {
                         text: row.text.clone(),
                         hunk: row.hunk,
-                        changed: 0,
                     });
                 }
                 RowKind::Context => rows.push(RowData::Context {
@@ -265,12 +262,12 @@ fn rows_for(
                     text: row.text.clone(),
                 }),
                 RowKind::Del | RowKind::Add => {
-                    push_changed(&mut rows, &mut hunk_lines, row, sets, conflicted);
+                    push_changed(&mut rows, row, sets, conflicted);
                 }
             },
             DisplayRow::Pair(del, add) => {
                 for row in [del.as_ref(), add.as_ref()].into_iter().flatten() {
-                    push_changed(&mut rows, &mut hunk_lines, row, sets, conflicted);
+                    push_changed(&mut rows, row, sets, conflicted);
                 }
             }
         }
@@ -280,19 +277,11 @@ fn rows_for(
             push_gap(&mut rows, at as u32);
         }
     }
-    // The headers paint before their bodies are walked, so their count is
-    // settled in one pass once every row of every hunk has answered.
-    for row in &mut rows {
-        if let RowData::Hunk { hunk, changed, .. } = row {
-            *changed = hunk_lines.get(*hunk).copied().unwrap_or(0);
-        }
-    }
     rows
 }
 
 fn push_changed(
     rows: &mut Vec<RowData>,
-    hunk_lines: &mut [usize],
     row: &turbogit_app::diff_model::Row,
     sets: Option<(&std::path::Path, &[FileLineSets])>,
     conflicted: bool,
@@ -304,9 +293,6 @@ fn push_changed(
             staged_lines::line_is_staged(sets, path, row.kind, row.old_no, row.new_no)
         })
     };
-    if let Some(lines) = hunk_lines.get_mut(row.hunk) {
-        *lines += 1;
-    }
     rows.push(RowData::Changed {
         text: row.text.clone(),
         hunk: row.hunk,
@@ -1086,13 +1072,8 @@ fn staging_row_at(
         RowData::Meta { text: label } => {
             row_text(&label, t.muted_foreground, data::TYPE_CONTROL).into_element()
         }
-        RowData::Hunk {
-            text: label,
-            hunk,
-            changed,
-        } => {
-            let concat = format!("{label}   {}", counted(changed, "line", "lines"));
-            let text_row = row_text(&concat, t.muted_foreground, data::TYPE_CONTROL);
+        RowData::Hunk { text: label, hunk } => {
+            let text_row = row_text(&label, t.muted_foreground, data::TYPE_CONTROL);
             let stage_handle = handle.clone();
             let stage_change = change.clone();
             let unstage_handle = handle.clone();

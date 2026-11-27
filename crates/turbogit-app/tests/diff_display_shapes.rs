@@ -83,7 +83,12 @@ fn every_shape_builds_rows_without_a_git_binary() {
     let model = &diff.model;
 
     assert_eq!(model.hunk_count(), 1, "only the edit has a hunk");
-    assert_eq!(hunk_rows(model), vec!["@@ -1,3 +1,3 @@ fn keep() {"]);
+    assert_eq!(
+        hunk_rows(model),
+        vec!["@@ -1,3 +1,3 @@"],
+        "a hunk row names its range; the heading stays a field the pane \
+         does not paint"
+    );
     assert_eq!(
         model.files.len(),
         4,

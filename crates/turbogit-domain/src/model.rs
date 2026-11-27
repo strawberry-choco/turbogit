@@ -1181,15 +1181,22 @@ impl PatchLine {
 
 impl PatchHunk {
     pub fn header_line(&self) -> String {
+        let mut out = self.range_line();
+        if let Some(heading) = &self.heading {
+            out.push(' ');
+            out.push_str(heading);
+        }
+        out
+    }
+
+    /// The header without the function heading: what a diff pane names a hunk
+    /// by, since the heading repeats a line the rows already show.
+    pub fn range_line(&self) -> String {
         let mut out = String::from("@@ -");
         out.push_str(&span_text(self.old_start, self.old_count));
         out.push_str(" +");
         out.push_str(&span_text(self.new_start, self.new_count));
         out.push_str(" @@");
-        if let Some(heading) = &self.heading {
-            out.push(' ');
-            out.push_str(heading);
-        }
         out
     }
 }

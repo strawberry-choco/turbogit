@@ -99,7 +99,7 @@ fn rows_from(patch: &Patch) -> Vec<Row> {
         for h in &file.hunks {
             rows.push(Row {
                 kind: RowKind::Hunk,
-                text: h.header_line(),
+                text: h.range_line(),
                 hunk,
                 line_ord: 0,
                 old_no: 0,
