@@ -643,8 +643,9 @@ fn list_row_at(handle: AppHandle, window: Signal<ChangesWindow>, at: Position) -
     }
 }
 
-/// One changed-file row: the checkbox, the status letter, the name, its
-/// directory, the staging verb, and the row menu.
+/// One changed-file row: the checkbox, the status letter, the name, and its
+/// directory. The checkbox paints the staging state; the verb it would say is
+/// in its accessibility label, not a trailing column.
 fn file_row(handle: AppHandle, window: Signal<ChangesWindow>, file: FileRow) -> impl IntoElement {
     let t = theme();
     let FileRow {
@@ -715,7 +716,7 @@ fn file_row(handle: AppHandle, window: Signal<ChangesWindow>, file: FileRow) -> 
     let menu_key = key.clone();
     let menu_window = window;
 
-    let mut props = RowProps::new()
+    let props = RowProps::new()
         .state(if selected {
             RowState::Selected
         } else {
@@ -759,26 +760,37 @@ fn file_row(handle: AppHandle, window: Signal<ChangesWindow>, file: FileRow) -> 
             text(letter)
                 .text_size(px(data::TYPE_CONTROL))
                 .text_color(ink),
-        )
+        );
+    // The name never gives way to the path. Flex splits a shortfall by width,
+    // and a path runs several times longer than the name it belongs to, so
+    // `index.tsx` beside a long path lost 90% of itself. Both cells sit in
+    // their own row here, where the path shrinks to nothing first and the
+    // name's one cap is that row: it cuts only when it alone is wider.
+    let mut name_and_path = view()
+        .flex_row()
+        .items_center()
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(px(6.0))
         .child(
             text(name)
                 .text_size(px(data::TYPE_BODY))
                 .text_color(t.card_foreground)
-                .flex_1(),
+                .truncate()
+                .flex_shrink_0()
+                .max_w(percentage(1.0)),
         );
     if !location.is_empty() {
-        props = props.child(
+        name_and_path = name_and_path.child(
             text(location)
                 .text_size(px(data::TYPE_CONTROL))
-                .text_color(t.muted_foreground),
+                .text_color(t.muted_foreground)
+                .min_w(px(0.0))
+                .truncate()
+                .flex_1(),
         );
     }
-    props = props.child(
-        text(stage.words().0)
-            .text_size(px(data::TYPE_CHIP))
-            .text_color(t.muted_foreground),
-    );
-    row(props)
+    row(props.child(name_and_path))
 }
 
 fn painted_order(window: &Signal<ChangesWindow>) -> Vec<RowSlot> {
