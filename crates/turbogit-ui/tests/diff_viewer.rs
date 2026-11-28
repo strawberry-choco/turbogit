@@ -147,8 +147,42 @@ fn a_fully_staged_file_still_answers_the_combined_read() {
     );
 }
 
+/// Every text that reads `word`, trimmed, with where it starts.
+fn origins(app: &support::Mounted, word: &str) -> Vec<(f32, f32)> {
+    app.screen()
+        .layout_nodes()
+        .iter()
+        .filter_map(|node| {
+            let text = node.text.as_ref()?.text.text.trim();
+            (text == word).then_some((node.bounds.origin.x.0, node.bounds.origin.y.0))
+        })
+        .collect()
+}
+
+fn split_the_preview(app: &mut support::Mounted) {
+    app.press("label:Side-by-Side")
+        .expect("the Side-by-Side band is pressable");
+    app.wait_until(
+        "the rows split",
+        std::time::Duration::from_secs(15),
+        |screen| {
+            let contexts = screen
+                .layout_nodes()
+                .iter()
+                .filter(|node| {
+                    node.text
+                        .as_ref()
+                        .is_some_and(|text| text.text.text.trim() == "delta")
+                })
+                .count();
+            contexts == 2
+        },
+    )
+    .expect("a context line paints once per column");
+}
+
 #[test]
-fn the_staging_preview_offers_no_layout_switch() {
+fn the_switch_splits_the_staging_pane_into_two_columns() {
     let project = Project::new();
     let repo = repo_mixed(&project);
     let mut app = preview_app(&project, &repo, "file.txt");
@@ -156,13 +190,66 @@ fn the_staging_preview_offers_no_layout_switch() {
         .expect("the staging fallback mounts");
 
     assert!(
-        app.screen().matches("id:diff:options").unwrap(),
-        "the toolbar around the missing switch still paints"
+        app.screen().matches("id:diff:mode").unwrap(),
+        "the staging pane is a text comparison, so it offers the switch"
+    );
+    assert_eq!(
+        origins(&app, "delta").len(),
+        1,
+        "unified paints a context line once"
+    );
+
+    split_the_preview(&mut app);
+
+    let del = origins(&app, "beta");
+    let add = origins(&app, "BETA");
+    assert_eq!(
+        (del.len(), add.len()),
+        (1, 1),
+        "each leg paints one cell: {del:?} against {add:?}"
     );
     assert!(
-        !app.screen().matches("id:diff:mode").unwrap(),
-        "a one-column body offers no switch: {:?}",
-        app.screen().texts()
+        (del[0].1 - add[0].1).abs() < 1.0,
+        "the pair shares one row: {} against {}",
+        del[0].1,
+        add[0].1
+    );
+    assert!(
+        add[0].0 > del[0].0 + 100.0,
+        "the addition sits in the right column: {} against {}",
+        del[0].0,
+        add[0].0
+    );
+
+    let context = origins(&app, "delta");
+    assert_eq!(context.len(), 2, "the context line paints in both columns");
+    assert!(
+        (context[0].1 - context[1].1).abs() < 1.0 && (context[1].0 - context[0].0).abs() > 100.0,
+        "the two cells share a row and sit in two columns: {context:?}"
+    );
+}
+
+#[test]
+fn a_split_cell_stages_the_line_it_holds() {
+    let project = Project::new();
+    let repo = repo_mixed(&project);
+    let mut app = preview_app(&project, &repo, "file.txt");
+    app.wait_for("id:diff:list")
+        .expect("the staging fallback mounts");
+    split_the_preview(&mut app);
+
+    app.press("id:diff:check:8")
+        .expect("the added cell carries its own checkbox");
+    app.wait_until(
+        "the cell's line reaches the index",
+        std::time::Duration::from_secs(15),
+        |screen| screen.matches("label:GAMMA (staged)").unwrap_or(false),
+    )
+    .expect("the add cell reports itself staged");
+    assert!(
+        git(&repo, &["diff", "--cached"]).contains("+GAMMA"),
+        "the split cell staged the line it holds:\n{}",
+        git(&repo, &["diff", "--cached"])
     );
 }
 

@@ -52,7 +52,7 @@ pub const TEXT_X: f32 = CHECK_CELL + NUMBER_CELL + SIGN_CELL + 3.0 * CELL_GAP;
 /// The monospaced face's advance at `TYPE_BODY`.
 pub const CHAR_WIDTH: f32 = 7.2;
 
-/// One painted row of the staging fallback.
+/// One painted row of the staging fallback, unified: one line per row.
 #[derive(Clone, Debug, PartialEq)]
 enum RowData {
     Meta {
@@ -65,17 +65,10 @@ enum RowData {
     Context {
         text: String,
         hunk: usize,
+        old_no: usize,
         number: usize,
     },
-    Changed {
-        text: String,
-        hunk: usize,
-        ord: usize,
-        old_no: usize,
-        new_no: usize,
-        staged: Option<bool>,
-        add: bool,
-    },
+    Changed(Changed),
     Gap {
         gap: u32,
         file: usize,
@@ -86,8 +79,39 @@ enum RowData {
         gap: u32,
         file: usize,
         hunk: usize,
+        old_no: usize,
         number: usize,
         text: String,
+    },
+}
+
+/// One changed line: a row in unified, one cell of a pair in split. The cell
+/// keeps its own numbers, checkbox and drag anchor, so a press stages the leg
+/// it landed on.
+#[derive(Clone, Debug, PartialEq)]
+struct Changed {
+    text: String,
+    hunk: usize,
+    ord: usize,
+    old_no: usize,
+    new_no: usize,
+    staged: Option<bool>,
+    add: bool,
+}
+
+/// One painted row of the staging fallback, split: a changed pair is one row
+/// with two cells, so this list has its own length and its own hunk indices.
+#[derive(Clone, Debug, PartialEq)]
+enum SplitRow {
+    /// A row across the pane: file meta, a hunk header, a gap bar.
+    Whole(RowData),
+    /// A line both columns show: unchanged context, or a line a reveal
+    /// opened.
+    Both(RowData),
+    /// The two legs of one changed pair, either of which may be absent.
+    Pair {
+        del: Option<Changed>,
+        add: Option<Changed>,
     },
 }
 
@@ -104,7 +128,9 @@ struct DiffData {
     files: Vec<FileMeta>,
     patch_text: String,
     rows: Vec<RowData>,
+    split_rows: Vec<SplitRow>,
     hunk_rows: Vec<usize>,
+    split_hunk_rows: Vec<usize>,
     hunk_count: usize,
     stats: (usize, usize),
     waiting: bool,
@@ -129,12 +155,11 @@ impl std::ops::Deref for DiffWindow {
 }
 
 impl DiffData {
-    /// Two layouts exist in one body: nsh-base's `DiffView` over the patch.
-    /// The staging fallback paints one column, and an image or binary pane
-    /// has no lines to lay out twice, so the toolbar's switch is offered
-    /// only where the press can change the rows.
+    /// The two layouts are the two row lists this window carries. An image or
+    /// binary pane has no lines to lay out twice, so the toolbar's switch is
+    /// offered only to a text comparison.
     fn splits(&self) -> bool {
-        self.pane_kind == PaneKind::Text && !self.staged_live
+        self.pane_kind == PaneKind::Text
     }
 }
 
@@ -186,7 +211,9 @@ fn plan(state: &mut AppState, target: &DiffTarget, change: Option<ChangeRef>) ->
         files: Vec::new(),
         patch_text: String::new(),
         rows: Vec::new(),
+        split_rows: Vec::new(),
         hunk_rows: Vec::new(),
+        split_hunk_rows: Vec::new(),
         hunk_count: 0,
         stats: (0, 0),
         waiting: false,
@@ -210,17 +237,34 @@ fn plan(state: &mut AppState, target: &DiffTarget, change: Option<ChangeRef>) ->
             data.patch_text = value.patch.to_string();
             if data.pane_kind == PaneKind::Text {
                 let rows = rows_for(state, &value, &data.key, change.as_ref());
-                data.rows = rows;
-                data.hunk_rows = data
-                    .rows
+                data.split_hunk_rows = rows
+                    .split
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, row)| {
+                        matches!(row, SplitRow::Whole(RowData::Hunk { .. })).then_some(at)
+                    })
+                    .collect();
+                data.hunk_rows = rows
+                    .unified
                     .iter()
                     .enumerate()
                     .filter_map(|(at, row)| matches!(row, RowData::Hunk { .. }).then_some(at))
                     .collect();
+                data.rows = rows.unified;
+                data.split_rows = rows.split;
             }
         }
     }
     data
+}
+
+/// The rows one settled comparison paints, flattened once per layout: a
+/// changed pair is two rows in unified and one row with two cells in split,
+/// so the two lists have different lengths and different hunk indices.
+struct PlanRows {
+    unified: Vec<RowData>,
+    split: Vec<SplitRow>,
 }
 
 fn rows_for(
@@ -228,7 +272,7 @@ fn rows_for(
     value: &DiffValue,
     key: &str,
     change: Option<&ChangeRef>,
-) -> Vec<RowData> {
+) -> PlanRows {
     let model = &value.model;
     let oracle = change.and_then(|change| {
         let root = state.multi.by_id(&change.root)?;
@@ -240,7 +284,6 @@ fn rows_for(
     let conflicted = change.is_some_and(|change| {
         granular::preview_status(state, Some(change)) == ChangeStatus::Conflicted
     });
-    let mut rows: Vec<RowData> = Vec::new();
     let gaps = model.gaps();
     let gap_before: HashMap<usize, u32> = gaps
         .gaps
@@ -248,54 +291,73 @@ fn rows_for(
         .enumerate()
         .filter_map(|(at, gap)| gap.below.map(|hunk| (hunk, at as u32)))
         .collect();
-    let push_gap = |rows: &mut Vec<RowData>, gap: u32| {
-        push_gap_rows(rows, state, value, key, gap);
+    let mut rows = PlanRows {
+        unified: Vec::new(),
+        split: Vec::new(),
     };
     for disp in &model.display {
         match disp {
             DisplayRow::Full(row) => match row.kind {
                 RowKind::Hunk => {
                     if let Some(gap) = gap_before.get(&row.hunk) {
-                        push_gap(&mut rows, *gap);
+                        push_gap(&mut rows, state, value, key, *gap);
                     }
-                    rows.push(RowData::Hunk {
+                    let hunk = RowData::Hunk {
                         text: row.text.clone(),
                         hunk: row.hunk,
-                    });
+                    };
+                    rows.split.push(SplitRow::Whole(hunk.clone()));
+                    rows.unified.push(hunk);
                 }
-                RowKind::Context => rows.push(RowData::Context {
-                    text: row.text.clone(),
-                    hunk: row.hunk,
-                    number: row.new_no,
-                }),
-                RowKind::Meta | RowKind::RenameHeader => rows.push(RowData::Meta {
-                    text: row.text.clone(),
-                }),
+                RowKind::Context => {
+                    let context = RowData::Context {
+                        text: row.text.clone(),
+                        hunk: row.hunk,
+                        old_no: row.old_no,
+                        number: row.new_no,
+                    };
+                    rows.split.push(SplitRow::Both(context.clone()));
+                    rows.unified.push(context);
+                }
+                RowKind::Meta | RowKind::RenameHeader => {
+                    let meta = RowData::Meta {
+                        text: row.text.clone(),
+                    };
+                    rows.split.push(SplitRow::Whole(meta.clone()));
+                    rows.unified.push(meta);
+                }
                 RowKind::Del | RowKind::Add => {
-                    push_changed(&mut rows, row, sets, conflicted);
+                    let changed = changed_of(row, sets, conflicted);
+                    rows.split.push(SplitRow::Pair {
+                        del: (!changed.add).then(|| changed.clone()),
+                        add: changed.add.then(|| changed.clone()),
+                    });
+                    rows.unified.push(RowData::Changed(changed));
                 }
             },
             DisplayRow::Pair(del, add) => {
-                for row in [del.as_ref(), add.as_ref()].into_iter().flatten() {
-                    push_changed(&mut rows, row, sets, conflicted);
+                let del = del.as_ref().map(|row| changed_of(row, sets, conflicted));
+                let add = add.as_ref().map(|row| changed_of(row, sets, conflicted));
+                for leg in [del.as_ref(), add.as_ref()].into_iter().flatten() {
+                    rows.unified.push(RowData::Changed(leg.clone()));
                 }
+                rows.split.push(SplitRow::Pair { del, add });
             }
         }
     }
     for (at, gap) in gaps.gaps.iter().enumerate() {
         if gap.below.is_none() {
-            push_gap(&mut rows, at as u32);
+            push_gap(&mut rows, state, value, key, at as u32);
         }
     }
     rows
 }
 
-fn push_changed(
-    rows: &mut Vec<RowData>,
+fn changed_of(
     row: &turbogit_app::diff_model::Row,
     sets: Option<(&std::path::Path, &[FileLineSets])>,
     conflicted: bool,
-) {
+) -> Changed {
     let staged = if conflicted {
         None
     } else {
@@ -303,7 +365,7 @@ fn push_changed(
             staged_lines::line_is_staged(sets, path, row.kind, row.old_no, row.new_no)
         })
     };
-    rows.push(RowData::Changed {
+    Changed {
         text: row.text.clone(),
         hunk: row.hunk,
         ord: row.line_ord,
@@ -311,16 +373,10 @@ fn push_changed(
         new_no: row.new_no,
         staged,
         add: row.kind == RowKind::Add,
-    });
+    }
 }
 
-fn push_gap_rows(
-    rows: &mut Vec<RowData>,
-    state: &AppState,
-    value: &DiffValue,
-    key: &str,
-    gap: u32,
-) {
+fn push_gap(rows: &mut PlanRows, state: &AppState, value: &DiffValue, key: &str, gap: u32) {
     let model = &value.model;
     let Some(info) = model.gaps().gap(gap) else {
         return;
@@ -349,13 +405,16 @@ fn push_gap_rows(
             Ask::Have(side) => side.line(number).unwrap_or_default().to_owned(),
             _ => String::new(),
         };
-        rows.push(RowData::Revealed {
+        let revealed = RowData::Revealed {
             gap,
             file: info.file,
             hunk,
+            old_no: info.old_first as usize + off as usize,
             number: number as usize,
             text,
-        });
+        };
+        rows.split.push(SplitRow::Both(revealed.clone()));
+        rows.unified.push(revealed);
     }
     let hidden_left = total.map(|total| total.saturating_sub(top));
     if hidden_left == Some(0) {
@@ -370,12 +429,14 @@ fn push_gap_rows(
         (None, Ask::Waiting) => "Reading the file…".to_owned(),
         (None, _) => "Unchanged lines hidden".to_owned(),
     };
-    rows.push(RowData::Gap {
+    let bar = RowData::Gap {
         gap,
         file: info.file,
         hidden_left,
         label,
-    });
+    };
+    rows.split.push(SplitRow::Whole(bar.clone()));
+    rows.unified.push(bar);
 }
 
 fn counted(n: usize, one: &str, many: &str) -> String {
@@ -544,6 +605,7 @@ pub fn render_target(
         }
         if next.key != held.key
             || next.rows != held.rows
+            || next.split_rows != held.split_rows
             || next.stats != held.stats
             || next.waiting != held.waiting
             || next.empty != held.empty
@@ -585,7 +647,6 @@ pub fn render_target(
     let body_split = split;
     let body_selection = selection;
     let body_range = range;
-    let body_focus = focus;
     let body_list = list;
     let body_ref = read_ref;
     let body = dynamic(move || {
@@ -630,8 +691,8 @@ pub fn render_target(
             staging_rows(
                 body_handle.clone(),
                 body_window,
+                body_split,
                 body_selection,
-                body_focus,
                 body_list,
             )
             .into_element()
@@ -728,11 +789,13 @@ fn diff_toolbar(
     let mode_handle = split;
     let prev_handle = handle.clone();
     let prev_window = window;
+    let prev_split = split;
     let prev_focus = focus;
     let prev_list = list;
     let prev_ref = read_ref;
     let next_handle = handle.clone();
     let next_window = window;
+    let next_split = split;
     let next_focus = focus;
     let next_list = list;
     let next_ref = read_ref;
@@ -785,6 +848,7 @@ fn diff_toolbar(
                     step_hunk(
                         &prev_handle,
                         &prev_window,
+                        prev_split,
                         prev_focus,
                         &prev_list,
                         prev_ref,
@@ -800,6 +864,7 @@ fn diff_toolbar(
                     step_hunk(
                         &next_handle,
                         &next_window,
+                        next_split,
                         next_focus,
                         &next_list,
                         next_ref,
@@ -975,6 +1040,7 @@ fn option_row<T: PartialEq + Copy + 'static>(
 fn step_hunk(
     handle: &AppHandle,
     window: &Signal<DiffWindow>,
+    split: Signal<bool>,
     focus: Signal<HashMap<String, usize>>,
     list: &ElementRef,
     read_ref: ComponentRef<nsh_base::DiffView>,
@@ -991,7 +1057,12 @@ fn step_hunk(
         focus.update(|map| {
             map.insert(key, next);
         });
-        if let Some(row) = data.hunk_rows.get(next) {
+        let rows = if split.get() {
+            &data.split_hunk_rows
+        } else {
+            &data.hunk_rows
+        };
+        if let Some(row) = rows.get(next) {
             list.scroll_to_index(*row as u32, percentage(0.5), px(0.0), false);
         }
         let _ = handle;
@@ -1039,26 +1110,36 @@ fn read_only_diff(
 }
 
 /// The staging fallback: the virtual list of rows, each changed row carrying
-/// its checkbox, the hunk verbs, the reveal bar, and the caret.
+/// its checkbox, the hunk verbs, the reveal bar, and the caret. The list is
+/// the one the chosen layout flattened, so its length and its hunk indices
+/// change with the mode.
 fn staging_rows(
     handle: AppHandle,
     window: Signal<DiffWindow>,
+    split: Signal<bool>,
     selection: Signal<HashMap<String, LineSel>>,
-    focus: Signal<HashMap<String, usize>>,
     list: ElementRef,
 ) -> impl IntoElement {
     let count_window = window;
-    let count = move || count_window.get().rows.len();
+    let count_split = split;
+    let count = move || {
+        let data = count_window.get();
+        if count_split.get() {
+            data.split_rows.len()
+        } else {
+            data.rows.len()
+        }
+    };
     let row_handle = handle.clone();
     let row_window = window;
+    let row_split = split;
     let row_selection = selection;
-    let row_focus = focus;
     // The rows rebuild from the window signal whenever it changes: the
     // keyed reconciliation duplicates the cell before a mid-list insertion
     // (a revealed gap), and a stale cell keeps a hunk's disabled gutter
     // live. The list still mounts only the rows in view.
     virtual_list(count, move |at: Position| {
-        staging_row(row_handle.clone(), row_window, row_selection, row_focus, at)
+        staging_row(row_handle.clone(), row_window, row_split, row_selection, at)
     })
     .element_ref(&list)
     .estimated_item_size(px(ROW_HEIGHT))
@@ -1069,24 +1150,30 @@ fn staging_rows(
 fn staging_row(
     handle: AppHandle,
     window: Signal<DiffWindow>,
+    split: Signal<bool>,
     selection: Signal<HashMap<String, LineSel>>,
-    focus: Signal<HashMap<String, usize>>,
     at: Position,
 ) -> AnyElement {
     // A cell reused at the same index rebinds to the comparison it now
     // holds (a hunk's staged-ness, a conflict's gates), not the frame it
     // first mounted with.
-    dynamic(move || staging_row_at(handle.clone(), window, selection, focus, at)).into_element()
+    dynamic(move || staging_row_at(handle.clone(), window, split, selection, at)).into_element()
 }
 
 fn staging_row_at(
     handle: AppHandle,
     window: Signal<DiffWindow>,
+    split: Signal<bool>,
     selection: Signal<HashMap<String, LineSel>>,
-    focus: Signal<HashMap<String, usize>>,
     at: Position,
 ) -> AnyElement {
-    let t = theme();
+    if split.get() {
+        let row = window.with(|data| data.split_rows.get(at.index()).cloned());
+        let Some(row) = row else {
+            return view().into_element();
+        };
+        return split_row(handle, window, selection, row);
+    }
     let row = window.with(|data| data.rows.get(at.index()).cloned());
     let Some(row) = row else {
         return view().into_element();
@@ -1095,184 +1182,305 @@ fn staging_row_at(
     let change = window.with(|data| data.change.clone());
     let conflicted = window.with(|data| data.conflicted);
     match row {
-        RowData::Meta { text: label } => {
-            row_text(&label, t.muted_foreground, data::TYPE_CONTROL).into_element()
-        }
-        RowData::Hunk { text: label, hunk } => {
-            let text_row = row_text(&label, t.muted_foreground, data::TYPE_CONTROL);
-            let stage_handle = handle.clone();
-            let stage_change = change.clone();
-            let unstage_handle = handle.clone();
-            let unstage_change = change.clone();
-            view()
-                .flex_row()
-                .items_center()
-                .h(px(ROW_HEIGHT))
-                .child(text_row)
-                .child(view().flex_1())
-                .child(button(
-                    ButtonProps::new("Stage hunk")
-                        .variant(ButtonVariant::Ghost)
-                        .size(crate::ui::ControlSize::Compact)
-                        .disabled(conflicted || change.is_none())
-                        .test_id(&test_ids::diff(format!("stage-hunk:{hunk}")))
-                        .on_press(move || {
-                            let Some(change) = stage_change.clone() else {
-                                return;
-                            };
-                            stage_handle.update(move |s| {
-                                granular::dispatch(
-                                    s,
-                                    change,
-                                    HunkTarget::Whole(hunk, Direction::Stage),
-                                );
-                            });
-                        }),
-                ))
-                .child(button(
-                    ButtonProps::new("Unstage hunk")
-                        .variant(ButtonVariant::Ghost)
-                        .size(crate::ui::ControlSize::Compact)
-                        .disabled(conflicted || change.is_none())
-                        .test_id(&test_ids::diff(format!("unstage-hunk:{hunk}")))
-                        .on_press(move || {
-                            let Some(change) = unstage_change.clone() else {
-                                return;
-                            };
-                            unstage_handle.update(move |s| {
-                                granular::dispatch(
-                                    s,
-                                    change,
-                                    HunkTarget::Whole(hunk, Direction::Unstage),
-                                );
-                            });
-                        }),
-                ))
-                .into_element()
-        }
+        RowData::Meta { text: label } => meta_row(&label),
+        RowData::Hunk { text: label, hunk } => hunk_row(handle, change, conflicted, &label, hunk),
         RowData::Gap {
             gap,
             file,
             hidden_left,
             label: caption,
-        } => {
-            let tap_handle = handle.clone();
-            let tap_window = window;
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(data::SPACING_X))
-                .h(px(ROW_HEIGHT))
-                .px(px(8.0))
-                .bg(t.muted)
-                .test_id(&test_ids::diff(format!("gap:{gap}")))
-                .role(AccessibilityRole::Button)
-                .label(caption.clone())
-                .on_press(move || {
-                    let data = tap_window.get();
-                    let target = data.target.clone();
-                    let key = data.key.clone();
-                    let hidden = hidden_left;
-                    tap_handle.update(move |s| {
-                        if !s.ui.reveals.tap(&key, gap as usize, Edge::Top, hidden) {
-                            return;
-                        }
-                        if s.ui.reveals.admit(&key, file) {
-                            s.read(ContextTarget::new(target.clone(), file));
-                        }
-                    });
-                })
-                .child(
-                    text(caption)
-                        .text_size(px(data::TYPE_CONTROL))
-                        .text_color(t.foreground),
-                )
-                .into_element()
-        }
+        } => gap_bar(handle, window, gap, file, hidden_left, caption),
         RowData::Context {
             text: label,
-            number,
             hunk,
-        } => {
-            let press_handle = handle.clone();
-            let press_key = key.clone();
-            let press_selection = selection;
-            view()
-                .flex_row()
-                .items_center()
-                .h(px(ROW_HEIGHT))
-                .test_id(&test_ids::diff(format!("context:{number}")))
-                .on_press(move || {
-                    press_selection.update(|map| {
-                        map.insert(
-                            press_key.clone(),
-                            LineSel {
-                                hunk,
-                                ord: 0,
-                                line: number,
-                                add: false,
-                            },
-                        );
-                    });
-                    let _ = &press_handle;
-                })
-                .child(gutter(None, number, t.muted_foreground, " "))
-                .child(
-                    text(label)
-                        .text_size(px(data::TYPE_BODY))
-                        .text_color(t.foreground)
-                        .flex_1(),
-                )
-                .into_element()
-        }
+            old_no: _,
+            number,
+        } => line_cell(
+            selection,
+            &key,
+            hunk,
+            number,
+            &label,
+            test_ids::diff(format!("context:{number}")),
+        )
+        .into_element(),
         RowData::Revealed {
             text: label,
+            hunk,
+            old_no: _,
             number,
-            hunk,
             ..
-        } => {
-            let press_selection = selection;
-            let press_key = key.clone();
-            view()
-                .flex_row()
-                .items_center()
-                .h(px(ROW_HEIGHT))
-                .test_id(&test_ids::diff(format!("revealed:{number}")))
-                .on_press(move || {
-                    press_selection.update(|map| {
-                        map.insert(
-                            press_key.clone(),
-                            LineSel {
-                                hunk,
-                                ord: 0,
-                                line: number,
-                                add: false,
-                            },
-                        );
-                    });
-                })
-                .child(gutter(None, number, t.muted_foreground, " "))
-                .child(
-                    text(label)
-                        .text_size(px(data::TYPE_BODY))
-                        .text_color(t.foreground)
-                        .flex_1(),
-                )
-                .into_element()
-        }
-        RowData::Changed {
-            text: label,
+        } => line_cell(
+            selection,
+            &key,
             hunk,
-            ord,
-            old_no,
-            new_no,
-            staged,
-            add,
-        } => changed_row(
-            handle, window, selection, focus, key, change, conflicted, label, hunk, ord, old_no,
-            new_no, staged, add,
-        ),
+            number,
+            &label,
+            test_ids::diff(format!("revealed:{number}")),
+        )
+        .into_element(),
+        RowData::Changed(changed) => {
+            changed_row(handle, selection, &key, change, conflicted, changed)
+        }
     }
+}
+
+/// The split body: one row per `SplitRow`. A pair paints one cell per column,
+/// each with its own gutter, checkbox and drag anchor; a line both columns
+/// show paints twice; a meta, hunk or gap row spans the pane.
+fn split_row(
+    handle: AppHandle,
+    window: Signal<DiffWindow>,
+    selection: Signal<HashMap<String, LineSel>>,
+    row: SplitRow,
+) -> AnyElement {
+    let key = window.with(|data| data.key.clone());
+    let change = window.with(|data| data.change.clone());
+    let conflicted = window.with(|data| data.conflicted);
+    match row {
+        SplitRow::Whole(row) => match row {
+            RowData::Meta { text: label } => meta_row(&label),
+            RowData::Hunk { text: label, hunk } => {
+                hunk_row(handle, change, conflicted, &label, hunk)
+            }
+            RowData::Gap {
+                gap,
+                file,
+                hidden_left,
+                label: caption,
+            } => gap_bar(handle, window, gap, file, hidden_left, caption),
+            _ => view().into_element(),
+        },
+        SplitRow::Both(row) => match row {
+            RowData::Context {
+                text: label,
+                hunk,
+                old_no,
+                number,
+            } => two_cells(
+                line_cell(
+                    selection,
+                    &key,
+                    hunk,
+                    old_no,
+                    &label,
+                    test_ids::diff(format!("context-old:{old_no}")),
+                )
+                .into_element(),
+                line_cell(
+                    selection,
+                    &key,
+                    hunk,
+                    number,
+                    &label,
+                    test_ids::diff(format!("context-new:{number}")),
+                )
+                .into_element(),
+            ),
+            RowData::Revealed {
+                text: label,
+                hunk,
+                old_no,
+                number,
+                ..
+            } => two_cells(
+                line_cell(
+                    selection,
+                    &key,
+                    hunk,
+                    old_no,
+                    &label,
+                    test_ids::diff(format!("revealed-old:{old_no}")),
+                )
+                .into_element(),
+                line_cell(
+                    selection,
+                    &key,
+                    hunk,
+                    number,
+                    &label,
+                    test_ids::diff(format!("revealed-new:{number}")),
+                )
+                .into_element(),
+            ),
+            _ => view().into_element(),
+        },
+        SplitRow::Pair { del, add } => {
+            let left = match del {
+                Some(changed) => changed_row(
+                    handle.clone(),
+                    selection,
+                    &key,
+                    change.clone(),
+                    conflicted,
+                    changed,
+                ),
+                None => pad(data::DIFF_DEL_BG),
+            };
+            let right = match add {
+                Some(changed) => changed_row(handle, selection, &key, change, conflicted, changed),
+                None => pad(data::DIFF_ADD_BG),
+            };
+            two_cells(left, right)
+        }
+    }
+}
+
+/// Two cells of one split row, each half the pane and each starting its own
+/// gutter, so a press maps to a character through that cell's own origin.
+fn two_cells(left: AnyElement, right: AnyElement) -> AnyElement {
+    view()
+        .flex_row()
+        .items_center()
+        .h(px(ROW_HEIGHT))
+        .gap(px(CELL_GAP))
+        .child(view().flex_1().child(left))
+        .child(view().flex_1().child(right))
+        .into_element()
+}
+
+/// The cell an absent leg leaves behind: the band its side would paint.
+fn pad(band: AdaptiveColor) -> AnyElement {
+    view().h(px(ROW_HEIGHT)).bg(band).into_element()
+}
+
+fn meta_row(label: &str) -> AnyElement {
+    let t = theme();
+    row_text(label, t.muted_foreground, data::TYPE_CONTROL).into_element()
+}
+
+fn hunk_row(
+    handle: AppHandle,
+    change: Option<ChangeRef>,
+    conflicted: bool,
+    label: &str,
+    hunk: usize,
+) -> AnyElement {
+    let t = theme();
+    let text_row = row_text(label, t.muted_foreground, data::TYPE_CONTROL);
+    let stage_handle = handle.clone();
+    let stage_change = change.clone();
+    let unstage_handle = handle;
+    let unstage_change = change.clone();
+    view()
+        .flex_row()
+        .items_center()
+        .h(px(ROW_HEIGHT))
+        .child(text_row)
+        .child(view().flex_1())
+        .child(button(
+            ButtonProps::new("Stage hunk")
+                .variant(ButtonVariant::Ghost)
+                .size(crate::ui::ControlSize::Compact)
+                .disabled(conflicted || change.is_none())
+                .test_id(&test_ids::diff(format!("stage-hunk:{hunk}")))
+                .on_press(move || {
+                    let Some(change) = stage_change.clone() else {
+                        return;
+                    };
+                    stage_handle.update(move |s| {
+                        granular::dispatch(s, change, HunkTarget::Whole(hunk, Direction::Stage));
+                    });
+                }),
+        ))
+        .child(button(
+            ButtonProps::new("Unstage hunk")
+                .variant(ButtonVariant::Ghost)
+                .size(crate::ui::ControlSize::Compact)
+                .disabled(conflicted || change.is_none())
+                .test_id(&test_ids::diff(format!("unstage-hunk:{hunk}")))
+                .on_press(move || {
+                    let Some(change) = unstage_change.clone() else {
+                        return;
+                    };
+                    unstage_handle.update(move |s| {
+                        granular::dispatch(s, change, HunkTarget::Whole(hunk, Direction::Unstage));
+                    });
+                }),
+        ))
+        .into_element()
+}
+
+fn gap_bar(
+    handle: AppHandle,
+    window: Signal<DiffWindow>,
+    gap: u32,
+    file: usize,
+    hidden_left: Option<u32>,
+    caption: String,
+) -> AnyElement {
+    let t = theme();
+    let tap_handle = handle;
+    let tap_window = window;
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(data::SPACING_X))
+        .h(px(ROW_HEIGHT))
+        .px(px(8.0))
+        .bg(t.muted)
+        .test_id(&test_ids::diff(format!("gap:{gap}")))
+        .role(AccessibilityRole::Button)
+        .label(caption.clone())
+        .on_press(move || {
+            let data = tap_window.get();
+            let target = data.target.clone();
+            let key = data.key.clone();
+            let hidden = hidden_left;
+            tap_handle.update(move |s| {
+                if !s.ui.reveals.tap(&key, gap as usize, Edge::Top, hidden) {
+                    return;
+                }
+                if s.ui.reveals.admit(&key, file) {
+                    s.read(ContextTarget::new(target.clone(), file));
+                }
+            });
+        })
+        .child(
+            text(caption)
+                .text_size(px(data::TYPE_CONTROL))
+                .text_color(t.foreground),
+        )
+        .into_element()
+}
+
+/// One line both layouts show, whole in unified and as half a row in split:
+/// the gutter of its own column, its number, and the text.
+fn line_cell(
+    selection: Signal<HashMap<String, LineSel>>,
+    key: &str,
+    hunk: usize,
+    number: usize,
+    label: &str,
+    test_id: String,
+) -> impl IntoElement {
+    let t = theme();
+    let press_key = key.to_owned();
+    view()
+        .flex_row()
+        .items_center()
+        .h(px(ROW_HEIGHT))
+        .test_id(&test_id)
+        .on_press(move || {
+            selection.update(|map| {
+                map.insert(
+                    press_key.clone(),
+                    LineSel {
+                        hunk,
+                        ord: 0,
+                        line: number,
+                        add: false,
+                    },
+                );
+            });
+        })
+        .child(gutter(None, number, t.muted_foreground, " "))
+        .child(
+            text(label.to_owned())
+                .text_size(px(data::TYPE_BODY))
+                .text_color(t.foreground)
+                .flex_1(),
+        )
 }
 
 /// The gutter every staging row paints before its text: the checkbox slot,
@@ -1319,23 +1527,24 @@ fn row_text(label: &str, ink: AdaptiveColor, size: f32) -> impl IntoElement {
         .text_color(ink)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn changed_row(
     handle: AppHandle,
-    _window: Signal<DiffWindow>,
     selection: Signal<HashMap<String, LineSel>>,
-    _focus: Signal<HashMap<String, usize>>,
-    key: String,
+    key: &str,
     change: Option<ChangeRef>,
     conflicted: bool,
-    label: String,
-    hunk: usize,
-    ord: usize,
-    old_no: usize,
-    new_no: usize,
-    staged: Option<bool>,
-    add: bool,
+    changed: Changed,
 ) -> AnyElement {
+    let Changed {
+        text: label,
+        hunk,
+        ord,
+        old_no,
+        new_no,
+        staged,
+        add,
+    } = changed;
+    let key = key.to_owned();
     let t = theme();
     let accent = t.accent;
     let number = if add { new_no } else { old_no };

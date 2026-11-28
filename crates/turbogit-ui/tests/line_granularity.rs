@@ -143,6 +143,53 @@ fn a_drag_stages_the_character_range_and_nothing_else() {
     );
 }
 
+#[test]
+fn a_drag_in_a_split_cell_maps_from_that_cells_own_origin() {
+    let project = Project::new();
+    let repo = repo(&project);
+    seed_single_line_edit(&repo, WIDE_ADD);
+    let mut app = open_diff(&project, &repo);
+    app.wait_for("id:diff:add:2")
+        .expect("the wide addition row paints");
+    app.press("label:Side-by-Side")
+        .expect("the Side-by-Side band is pressable");
+    app.wait_for("id:diff:context-new:1")
+        .expect("the rows split into two columns");
+
+    // The cell in the right column owns its own gutter, so a press is mapped
+    // through that cell's origin. A mapping from the pane's would land past
+    // the line's end and stage nothing.
+    app.drag(
+        "id:diff:add:2",
+        nsh_core::geometry::point(nsh_core::Points(-150.0), nsh_core::Points(0.0)),
+    )
+    .expect("the cell hears the drag");
+    app.wait_until(
+        "the dragged bytes reach the index",
+        std::time::Duration::from_secs(15),
+        |_| !added_lines(&staged_patch(&repo)).is_empty(),
+    )
+    .unwrap();
+    app.wait(std::time::Duration::from_millis(400)).unwrap();
+
+    let staged = staged_patch(&repo);
+    let staged_additions = added_lines(&staged);
+    assert_eq!(
+        staged_additions.len(),
+        1,
+        "the release stages exactly once:\n{staged}"
+    );
+    let staged_line = &staged_additions[0];
+    assert_ne!(
+        staged_line, WIDE_ADD,
+        "the drag must stage a range of the cell's line, not the whole line:\n{staged}"
+    );
+    assert!(
+        WIDE_ADD.contains(staged_line) && !staged_line.is_empty(),
+        "the staged bytes are a slice of the dragged line, got {staged_line:?}"
+    );
+}
+
 /// The new-side number of the line whose text is `needle`, read off the patch.
 fn new_line_of(patch: &str, needle: &str) -> usize {
     let mut new_no = 0usize;
