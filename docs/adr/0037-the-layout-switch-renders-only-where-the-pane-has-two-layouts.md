@@ -28,6 +28,19 @@ The port follows the egui app's `PaintPlan` and `render_side_by_side`
 (`crates/turbogit-ui-egui/src/ui/diff/view.rs` at `982e68c^`), which is what the
 nsh fallback left behind.
 
+## The choice belongs to the project
+
+The layout is `ui.diff_side_by_side`, a durable key in the project's
+`.turbogit/ui.ron` beside the diff policies, so it outlives the comparison it was
+chosen in. Every comparison seeds its switch from that value and writes it back
+on a press, which is what makes another file, another commit or a relaunch open
+in the layout the project was left in. One project's choice does not reach
+another project's diffs.
+
+A pane-local signal would have reset on every selection, and a global key would
+have moved the layout under every other project, so the state lives where the
+rest of what a project remembers already lives.
+
 ## Rejected
 
 - **Leave it inert.** ADR-0012's amendment says the mockup-wins rule is not a

@@ -616,7 +616,9 @@ pub fn render_target(
         }
     });
 
-    let split = signal(false);
+    // The layout is the project's, not this pane's: a new comparison, another
+    // file, or another commit opens in the layout the last one was left in.
+    let split = signal(handle.peek(|s| s.ui.diff_side_by_side));
     let selection = signal(HashMap::<String, LineSel>::new());
     let range = signal(None::<(u32, u32)>);
     let focus = signal(HashMap::<String, usize>::new());
@@ -782,8 +784,7 @@ fn diff_toolbar(
     list: ElementRef,
     read_ref: ComponentRef<nsh_base::DiffView>,
 ) -> impl IntoElement {
-    let split_handle = handle.clone();
-    let _ = split_handle;
+    let persist = handle.clone();
     let _ = selection;
     let mode_split = split;
     let mode_handle = split;
@@ -819,11 +820,19 @@ fn diff_toolbar(
         .child(when(
             move || window.get().splits(),
             move || {
+                let persist = persist.clone();
                 segmented(
                     "Side-by-Side",
                     "Unified",
                     mode_split,
-                    move || mode_handle.set(!mode_handle.get()),
+                    move || {
+                        let next = !mode_handle.get();
+                        mode_handle.set(next);
+                        persist.update(move |s| {
+                            s.ui.diff_side_by_side = next;
+                            s.save_durable_ui();
+                        });
+                    },
                     test_ids::diff("mode"),
                 )
             },

@@ -165,6 +165,11 @@ durable_ui_state! {
 
     #[serde(default)]
     diff_policies: turbogit_domain::model::DiffPolicies => | diff_policies;
+
+    /// The diff pane's one layout choice, kept beside the policies it is read
+    /// with: a project's diffs open in the layout the project was left in.
+    #[serde(default)]
+    diff_side_by_side: bool => | diff_side_by_side;
 }
 
 fn ui_path(project_dir: &Path) -> PathBuf {

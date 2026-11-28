@@ -48,6 +48,7 @@ fn state_holding_the_durable_set(project: &Path) -> AppState {
     state.ui.recent_custom_commands = vec![COMMAND.to_string()];
     state.ui.branches_view = BRANCHES_VIEW;
     state.ui.diff_policies = POLICIES;
+    state.ui.diff_side_by_side = true;
     state
 }
 
@@ -90,6 +91,10 @@ fn every_remaining_durable_field_comes_back_through_the_launch_path() {
     assert_eq!(
         reloaded.ui.diff_policies, POLICIES,
         "diff_policies: the viewer's two policies keep their rung"
+    );
+    assert!(
+        reloaded.ui.diff_side_by_side,
+        "diff_side_by_side: the pane opens in the layout it was left in"
     );
 }
 

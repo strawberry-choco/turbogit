@@ -7,7 +7,7 @@ use turbogit_app::state::{AppState, Tab};
 use turbogit_domain::model::{DiffHighlighting, DiffPolicies, DiffWhitespace};
 use turbogit_services::bulk_ops::BulkOp;
 
-const DURABLE_KEYS: [(&str, &str); 7] = [
+const DURABLE_KEYS: [(&str, &str); 8] = [
     ("tab", "\"Worktrees\""),
     ("recent_repos", "/w/durable-keys/recent-root"),
     ("draft_message", "durable-keys draft body"),
@@ -15,6 +15,7 @@ const DURABLE_KEYS: [(&str, &str); 7] = [
     ("recent_custom_commands", "git log --durable-keys"),
     ("branches_view", "group_by_directory: false"),
     ("diff_policies", "IgnoreWhitespaceAndEmptyLines"),
+    ("diff_side_by_side", "diff_side_by_side: true"),
 ];
 
 fn state_holding_every_durable_value(project: &std::path::Path) -> AppState {
@@ -48,6 +49,7 @@ fn state_holding_every_durable_value(project: &std::path::Path) -> AppState {
         whitespace: DiffWhitespace::IgnoreWhitespaceAndEmptyLines,
         highlighting: DiffHighlighting::Characters,
     };
+    state.ui.diff_side_by_side = true;
     state
 }
 

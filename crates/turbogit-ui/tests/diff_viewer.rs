@@ -159,23 +159,25 @@ fn origins(app: &support::Mounted, word: &str) -> Vec<(f32, f32)> {
         .collect()
 }
 
-fn split_the_preview(app: &mut support::Mounted) {
+/// Press the switch and wait until `context` paints once per column.
+fn split_the_preview(app: &mut support::Mounted, context: &str) {
+    let wanted = context.to_owned();
     app.press("label:Side-by-Side")
         .expect("the Side-by-Side band is pressable");
     app.wait_until(
         "the rows split",
         std::time::Duration::from_secs(15),
-        |screen| {
-            let contexts = screen
+        move |screen| {
+            let painted = screen
                 .layout_nodes()
                 .iter()
                 .filter(|node| {
                     node.text
                         .as_ref()
-                        .is_some_and(|text| text.text.text.trim() == "delta")
+                        .is_some_and(|text| text.text.text.trim() == wanted)
                 })
                 .count();
-            contexts == 2
+            painted == 2
         },
     )
     .expect("a context line paints once per column");
@@ -199,7 +201,7 @@ fn the_switch_splits_the_staging_pane_into_two_columns() {
         "unified paints a context line once"
     );
 
-    split_the_preview(&mut app);
+    split_the_preview(&mut app, "delta");
 
     let del = origins(&app, "beta");
     let add = origins(&app, "BETA");
@@ -236,7 +238,7 @@ fn a_split_cell_stages_the_line_it_holds() {
     let mut app = preview_app(&project, &repo, "file.txt");
     app.wait_for("id:diff:list")
         .expect("the staging fallback mounts");
-    split_the_preview(&mut app);
+    split_the_preview(&mut app, "delta");
 
     app.press("id:diff:check:8")
         .expect("the added cell carries its own checkbox");
@@ -251,6 +253,75 @@ fn a_split_cell_stages_the_line_it_holds() {
         "the split cell staged the line it holds:\n{}",
         git(&repo, &["diff", "--cached"])
     );
+}
+
+#[test]
+fn the_layout_belongs_to_the_project_not_to_the_diff() {
+    let project = Project::new();
+    let repo = repo(&project, "alpha");
+    write_file(&repo, "a.txt", "alpha\nbeta\ngamma\n");
+    write_file(&repo, "b.txt", "one\ntwo\nthree\n");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "two files"]);
+    write_file(&repo, "a.txt", "alpha\nBETA\ngamma\n");
+    write_file(&repo, "b.txt", "one\nTWO\nthree\n");
+
+    let mut app = commit_tab(project.path(), std::slice::from_ref(&repo));
+    open_group(&mut app, "alpha");
+    app.press("id:changes:row:alpha:a.txt")
+        .expect("the first file previews");
+    app.wait_for("id:diff:list")
+        .expect("the staging rows paint");
+    split_the_preview(&mut app, "gamma");
+
+    let written = std::fs::read_to_string(project.path().join(".turbogit/ui.ron"))
+        .expect("the project keeps its ui.ron");
+    assert!(
+        written.contains("diff_side_by_side: true"),
+        "the press is written to the project's ui.ron: {written}"
+    );
+
+    app.press("id:changes:row:alpha:b.txt")
+        .expect("the second file previews");
+    app.wait_until(
+        "the second diff opens in the layout the first was left in",
+        std::time::Duration::from_secs(15),
+        |screen| {
+            screen
+                .layout_nodes()
+                .iter()
+                .filter(|node| {
+                    node.text
+                        .as_ref()
+                        .is_some_and(|text| text.text.text.trim() == "three")
+                })
+                .count()
+                == 2
+        },
+    )
+    .expect("the new comparison splits without another press");
+
+    app.press("label:Unified")
+        .expect("the Unified band presses");
+    app.press("id:changes:row:alpha:a.txt")
+        .expect("the first file previews again");
+    app.wait_until(
+        "the choice follows the project back",
+        std::time::Duration::from_secs(15),
+        |screen| {
+            screen
+                .layout_nodes()
+                .iter()
+                .filter(|node| {
+                    node.text
+                        .as_ref()
+                        .is_some_and(|text| text.text.text.trim() == "gamma")
+                })
+                .count()
+                == 1
+        },
+    )
+    .expect("the comparison opens unified, the layout it was left in");
 }
 
 #[test]
