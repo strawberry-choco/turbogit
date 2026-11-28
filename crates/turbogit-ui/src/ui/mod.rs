@@ -52,7 +52,7 @@ pub use pane_header::{PaneHeaderProps, pane_header};
 pub use popover::{PopoverProps, popover};
 pub use progress::{ProgressProps, progress};
 pub use row::{RowProps, RowState, row};
-pub use scrollbar::{ScrollbarProps, scrollbar};
+pub use scrollbar::{AxisScroll, HBAR_HEIGHT, ScrollbarProps, hbar, scrollbar};
 pub use select::{SelectProps, select};
 pub use switch::{SwitchProps, switch};
 pub use tab::{TabItem, TabsProps, tabs};

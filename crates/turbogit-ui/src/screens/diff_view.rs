@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use nsh_base::{DiffLayout, DiffViewApi, diff_view, theme};
 use nsh_core::prelude::*;
-use nsh_core::{TouchEvent, TouchPhase};
+use nsh_core::{EllipsizeMode, TouchEvent, TouchPhase};
 use turbogit_app::diff_model::{
     DiffValue, DisplayRow, FileMeta, Hidden, PaneKind, RowKind, line_counts, pane_kind,
 };
@@ -24,6 +24,7 @@ use turbogit_app::reveals::{Ask, Edge};
 use turbogit_app::staged_lines::{self, FileLineSets};
 use turbogit_app::state::AppState;
 use turbogit_domain::model::{ChangeRef, ChangeStatus, DiffHighlighting, DiffWhitespace};
+use unicode_width::UnicodeWidthChar;
 
 use crate::bridge::AppHandle;
 use crate::screens::image_diff;
@@ -35,6 +36,8 @@ use crate::ui::dialog::{DialogAction, DialogProps, dialog};
 use crate::ui::icon::{Icon, icon};
 use crate::ui::icon_button::{IconButtonProps, icon_button};
 use crate::ui::popover::{PopoverProps, popover};
+use crate::ui::scrollbar::AxisScroll;
+use crate::ui::{HBAR_HEIGHT, hbar};
 
 const TICK_MS: u64 = 120;
 const ROW_HEIGHT: f32 = 22.0;
@@ -85,6 +88,18 @@ enum RowData {
     },
 }
 
+impl RowData {
+    /// The painted width of a code line, in columns. Meta, hunk and gap rows
+    /// span the pane and never set the column's width.
+    fn code_cols(&self) -> Option<usize> {
+        match self {
+            RowData::Changed(changed) => Some(line_cols(&changed.text)),
+            RowData::Context { text, .. } | RowData::Revealed { text, .. } => Some(line_cols(text)),
+            RowData::Meta { .. } | RowData::Hunk { .. } | RowData::Gap { .. } => None,
+        }
+    }
+}
+
 /// One changed line: a row in unified, one cell of a pair in split. The cell
 /// keeps its own numbers, checkbox and drag anchor, so a press stages the leg
 /// it landed on.
@@ -129,6 +144,10 @@ struct DiffData {
     patch_text: String,
     rows: Vec<RowData>,
     split_rows: Vec<SplitRow>,
+    /// The widest painted code line, in columns: one count unified, the old
+    /// and new columns split.
+    cols: usize,
+    split_cols: [usize; 2],
     hunk_rows: Vec<usize>,
     split_hunk_rows: Vec<usize>,
     hunk_count: usize,
@@ -212,6 +231,8 @@ fn plan(state: &mut AppState, target: &DiffTarget, change: Option<ChangeRef>) ->
         patch_text: String::new(),
         rows: Vec::new(),
         split_rows: Vec::new(),
+        cols: 0,
+        split_cols: [0; 2],
         hunk_rows: Vec::new(),
         split_hunk_rows: Vec::new(),
         hunk_count: 0,
@@ -251,6 +272,8 @@ fn plan(state: &mut AppState, target: &DiffTarget, change: Option<ChangeRef>) ->
                     .enumerate()
                     .filter_map(|(at, row)| matches!(row, RowData::Hunk { .. }).then_some(at))
                     .collect();
+                data.cols = rows.cols;
+                data.split_cols = rows.split_cols;
                 data.rows = rows.unified;
                 data.split_rows = rows.split;
             }
@@ -265,6 +288,8 @@ fn plan(state: &mut AppState, target: &DiffTarget, change: Option<ChangeRef>) ->
 struct PlanRows {
     unified: Vec<RowData>,
     split: Vec<SplitRow>,
+    cols: usize,
+    split_cols: [usize; 2],
 }
 
 fn rows_for(
@@ -294,6 +319,8 @@ fn rows_for(
     let mut rows = PlanRows {
         unified: Vec::new(),
         split: Vec::new(),
+        cols: 0,
+        split_cols: [0; 2],
     };
     for disp in &model.display {
         match disp {
@@ -350,7 +377,45 @@ fn rows_for(
             push_gap(&mut rows, state, value, key, at as u32);
         }
     }
+    for row in &rows.unified {
+        if let Some(width) = row.code_cols() {
+            rows.cols = rows.cols.max(width);
+        }
+    }
+    for row in &rows.split {
+        match row {
+            SplitRow::Both(row) => {
+                if let Some(width) = row.code_cols() {
+                    rows.split_cols[0] = rows.split_cols[0].max(width);
+                    rows.split_cols[1] = rows.split_cols[1].max(width);
+                }
+            }
+            SplitRow::Pair { del, add } => {
+                if let Some(del) = del {
+                    rows.split_cols[0] = rows.split_cols[0].max(line_cols(&del.text));
+                }
+                if let Some(add) = add {
+                    rows.split_cols[1] = rows.split_cols[1].max(line_cols(&add.text));
+                }
+            }
+            SplitRow::Whole(_) => {}
+        }
+    }
     rows
+}
+
+/// A line's width in columns: a tab asks for four, a control character for
+/// none.
+fn line_cols(text: &str) -> usize {
+    text.chars()
+        .map(|ch| {
+            if ch == '\t' {
+                4
+            } else {
+                UnicodeWidthChar::width(ch).unwrap_or(0)
+            }
+        })
+        .sum()
 }
 
 fn changed_of(
@@ -582,10 +647,19 @@ pub fn render_target(
         let probe_handle = handle.clone();
         probe_handle.update_with(|s| plan(s, &target, change.clone()))
     })));
+    // Where each column is scrolled to, and the pane's width: view state that
+    // outlives the body a rebuild replaces, since a row's viewport is read off
+    // it before the list lays out again.
+    let sideways = Sideways {
+        left: signal(0.0f32),
+        right: signal(0.0f32),
+        width: signal(0.0f32),
+    };
     let tick = handle.clone();
     let tick_target = target.clone();
     let tick_change = change.clone();
     let tick_window = window;
+    let tick_sideways = sideways;
     set_interval(Duration::from_millis(TICK_MS), move || {
         let next = tick.update_with(|s| plan(s, &tick_target, tick_change.clone()));
         // The write above bumps the revision, and a binding it re-runs can
@@ -602,6 +676,10 @@ pub fn render_target(
         // a long file then jumps to the top.
         if next.waiting && next.key == held.key && !held.rows.is_empty() {
             return;
+        }
+        if next.key != held.key {
+            tick_sideways.left.set(0.0);
+            tick_sideways.right.set(0.0);
         }
         if next.key != held.key
             || next.rows != held.rows
@@ -651,6 +729,7 @@ pub fn render_target(
     let body_range = range;
     let body_list = list;
     let body_ref = read_ref;
+    let body_sideways = sideways;
     let body = dynamic(move || {
         let data = body_window.get();
         match data.pane_kind {
@@ -696,6 +775,7 @@ pub fn render_target(
                 body_split,
                 body_selection,
                 body_list,
+                body_sideways,
             )
             .into_element()
         } else {
@@ -1128,6 +1208,7 @@ fn staging_rows(
     split: Signal<bool>,
     selection: Signal<HashMap<String, LineSel>>,
     list: ElementRef,
+    sideways: Sideways,
 ) -> impl IntoElement {
     let count_window = window;
     let count_split = split;
@@ -1139,6 +1220,25 @@ fn staging_rows(
             data.rows.len()
         }
     };
+    let (cols, split_cols) = window.with(|data| (data.cols, data.split_cols));
+    // The body's width decides how much text each column shows: one viewport
+    // unified, half the pane per side in split.
+    let width = sideways.width;
+    let unified_viewport = computed(move || (width.get() - TEXT_X).max(0.0));
+    let side_viewport = computed(move || ((width.get() - CELL_GAP) / 2.0 - TEXT_X).max(0.0));
+    let columns = Columns {
+        unified: AxisScroll::new(sideways.left, unified_viewport, cols as f32 * CHAR_WIDTH),
+        old: AxisScroll::new(
+            sideways.left,
+            side_viewport,
+            split_cols[0] as f32 * CHAR_WIDTH,
+        ),
+        new: AxisScroll::new(
+            sideways.right,
+            side_viewport,
+            split_cols[1] as f32 * CHAR_WIDTH,
+        ),
+    };
     let row_handle = handle.clone();
     let row_window = window;
     let row_split = split;
@@ -1147,13 +1247,80 @@ fn staging_rows(
     // keyed reconciliation duplicates the cell before a mid-list insertion
     // (a revealed gap), and a stale cell keeps a hunk's disabled gutter
     // live. The list still mounts only the rows in view.
-    virtual_list(count, move |at: Position| {
-        staging_row(row_handle.clone(), row_window, row_split, row_selection, at)
+    let rows = virtual_list(count, move |at: Position| {
+        staging_row(
+            row_handle.clone(),
+            row_window,
+            row_split,
+            row_selection,
+            at,
+            columns,
+        )
     })
     .element_ref(&list)
     .estimated_item_size(px(ROW_HEIGHT))
     .flex_1()
-    .test_id(&test_ids::diff("list"))
+    .test_id(&test_ids::diff("list"));
+    let bar_split = split;
+    view()
+        .flex_1()
+        .flex_col()
+        .on_layout(move |frame: &Bounds<Points>| sideways.width.set(frame.size.width.0))
+        .child(rows)
+        .child(dynamic(move || {
+            hscroll_row(columns, bar_split).into_element()
+        }))
+}
+
+/// What one staging pane remembers sideways: each column's offset, and the
+/// width the columns are measured against. It lives beside the layout and
+/// selection signals, so a rebuild of the rows keeps the reader's place.
+#[derive(Clone, Copy)]
+struct Sideways {
+    left: Signal<f32>,
+    right: Signal<f32>,
+    width: Signal<f32>,
+}
+
+/// The three columns a staging comparison paints, each with its own
+/// sideways position: the unified pane, and the split pair. Unified reads
+/// the left offset, so switching layouts keeps the reader's place.
+#[derive(Clone, Copy)]
+struct Columns {
+    unified: AxisScroll,
+    old: AxisScroll,
+    new: AxisScroll,
+}
+
+/// The bars under the rows: one bar per column, each only while its own
+/// widest line overflows, side by side on the split columns' edges.
+fn hscroll_row(columns: Columns, split: Signal<bool>) -> AnyElement {
+    let Columns { unified, old, new } = columns;
+    if split.get() {
+        if !old.overflows() && !new.overflows() {
+            return view().into_element();
+        }
+        return view()
+            .flex_row()
+            .gap(px(CELL_GAP))
+            .h(px(HBAR_HEIGHT))
+            .child(if old.overflows() {
+                hbar(old, &test_ids::diff("hscroll:old")).into_element()
+            } else {
+                view().flex_1().into_element()
+            })
+            .child(if new.overflows() {
+                hbar(new, &test_ids::diff("hscroll:new")).into_element()
+            } else {
+                view().flex_1().into_element()
+            })
+            .into_element();
+    }
+    if unified.overflows() {
+        hbar(unified, &test_ids::diff("hscroll")).into_element()
+    } else {
+        view().into_element()
+    }
 }
 
 fn staging_row(
@@ -1162,11 +1329,13 @@ fn staging_row(
     split: Signal<bool>,
     selection: Signal<HashMap<String, LineSel>>,
     at: Position,
+    columns: Columns,
 ) -> AnyElement {
     // A cell reused at the same index rebinds to the comparison it now
     // holds (a hunk's staged-ness, a conflict's gates), not the frame it
     // first mounted with.
-    dynamic(move || staging_row_at(handle.clone(), window, split, selection, at)).into_element()
+    dynamic(move || staging_row_at(handle.clone(), window, split, selection, at, columns))
+        .into_element()
 }
 
 fn staging_row_at(
@@ -1175,13 +1344,14 @@ fn staging_row_at(
     split: Signal<bool>,
     selection: Signal<HashMap<String, LineSel>>,
     at: Position,
+    columns: Columns,
 ) -> AnyElement {
     if split.get() {
         let row = window.with(|data| data.split_rows.get(at.index()).cloned());
         let Some(row) = row else {
             return view().into_element();
         };
-        return split_row(handle, window, selection, row);
+        return split_row(handle, window, selection, row, columns);
     }
     let row = window.with(|data| data.rows.get(at.index()).cloned());
     let Some(row) = row else {
@@ -1211,6 +1381,7 @@ fn staging_row_at(
             number,
             &label,
             test_ids::diff(format!("context:{number}")),
+            columns.unified,
         )
         .into_element(),
         RowData::Revealed {
@@ -1226,11 +1397,18 @@ fn staging_row_at(
             number,
             &label,
             test_ids::diff(format!("revealed:{number}")),
+            columns.unified,
         )
         .into_element(),
-        RowData::Changed(changed) => {
-            changed_row(handle, selection, &key, change, conflicted, changed)
-        }
+        RowData::Changed(changed) => changed_row(
+            handle,
+            selection,
+            &key,
+            change,
+            conflicted,
+            changed,
+            columns.unified,
+        ),
     }
 }
 
@@ -1242,6 +1420,7 @@ fn split_row(
     window: Signal<DiffWindow>,
     selection: Signal<HashMap<String, LineSel>>,
     row: SplitRow,
+    columns: Columns,
 ) -> AnyElement {
     let key = window.with(|data| data.key.clone());
     let change = window.with(|data| data.change.clone());
@@ -1274,6 +1453,7 @@ fn split_row(
                     old_no,
                     &label,
                     test_ids::diff(format!("context-old:{old_no}")),
+                    columns.old,
                 )
                 .into_element(),
                 line_cell(
@@ -1283,6 +1463,7 @@ fn split_row(
                     number,
                     &label,
                     test_ids::diff(format!("context-new:{number}")),
+                    columns.new,
                 )
                 .into_element(),
             ),
@@ -1300,6 +1481,7 @@ fn split_row(
                     old_no,
                     &label,
                     test_ids::diff(format!("revealed-old:{old_no}")),
+                    columns.old,
                 )
                 .into_element(),
                 line_cell(
@@ -1309,6 +1491,7 @@ fn split_row(
                     number,
                     &label,
                     test_ids::diff(format!("revealed-new:{number}")),
+                    columns.new,
                 )
                 .into_element(),
             ),
@@ -1323,11 +1506,20 @@ fn split_row(
                     change.clone(),
                     conflicted,
                     changed,
+                    columns.old,
                 ),
                 None => pad(data::DIFF_DEL_BG),
             };
             let right = match add {
-                Some(changed) => changed_row(handle, selection, &key, change, conflicted, changed),
+                Some(changed) => changed_row(
+                    handle,
+                    selection,
+                    &key,
+                    change,
+                    conflicted,
+                    changed,
+                    columns.new,
+                ),
                 None => pad(data::DIFF_ADD_BG),
             };
             two_cells(left, right)
@@ -1462,6 +1654,7 @@ fn line_cell(
     number: usize,
     label: &str,
     test_id: String,
+    scroll: AxisScroll,
 ) -> impl IntoElement {
     let t = theme();
     let press_key = key.to_owned();
@@ -1484,12 +1677,25 @@ fn line_cell(
             });
         })
         .child(gutter(None, number, t.muted_foreground, " "))
-        .child(
-            text(label.to_owned())
-                .text_size(px(data::TYPE_BODY))
-                .text_color(t.foreground)
-                .flex_1(),
-        )
+        .child(line_text(label.to_owned(), t.foreground, scroll))
+}
+
+/// A line of code in its column: the text is as wide as the column's widest
+/// line and slides under the gutter, clipped to one line however long it is.
+fn line_text(label: String, ink: AdaptiveColor, scroll: AxisScroll) -> impl IntoElement {
+    view().flex_1().overflow_hidden().child(
+        view()
+            .flex_shrink_0()
+            .w(px(scroll.content))
+            .ml(move || px(-scroll.at()))
+            .child(
+                text(label)
+                    .text_size(px(data::TYPE_BODY))
+                    .text_color(ink)
+                    .number_of_lines(1u32)
+                    .text_overflow(EllipsizeMode::Clip),
+            ),
+    )
 }
 
 /// The gutter every staging row paints before its text: the checkbox slot,
@@ -1534,6 +1740,8 @@ fn row_text(label: &str, ink: AdaptiveColor, size: f32) -> impl IntoElement {
         .flex_1()
         .text_size(px(size))
         .text_color(ink)
+        .number_of_lines(1u32)
+        .text_overflow(EllipsizeMode::Clip)
 }
 
 fn changed_row(
@@ -1543,6 +1751,7 @@ fn changed_row(
     change: Option<ChangeRef>,
     conflicted: bool,
     changed: Changed,
+    scroll: AxisScroll,
 ) -> AnyElement {
     let Changed {
         text: label,
@@ -1697,19 +1906,14 @@ fn changed_row(
             staged_ink,
             if add { "+" } else { "−" },
         ))
-        .child(
-            text(label)
-                .text_size(px(data::TYPE_BODY))
-                .text_color(staged_ink)
-                .flex_1(),
-        );
+        .child(line_text(label, staged_ink, scroll));
     if add {
         row = row
             .on_press_down(move |event: &PressEvent| {
                 let Some(change) = down_change.clone() else {
                     return;
                 };
-                let anchor = char_at(event.position.x.0).min(label_len);
+                let anchor = char_at(event.position.x.0 + scroll.at()).min(label_len);
                 down_handle.update(move |s| {
                     granular::begin_char_drag(s, &Some(change.clone()), hunk, ord, new_no, anchor);
                 });
@@ -1718,7 +1922,7 @@ fn changed_row(
                 let Some(change) = up_change.clone() else {
                     return;
                 };
-                let cursor = char_at(event.position.x.0).min(label_len);
+                let cursor = char_at(event.position.x.0 + scroll.at()).min(label_len);
                 up_handle.update(move |s| {
                     granular::extend_char_drag(s, &Some(change.clone()), hunk, ord, cursor);
                     let dragged = s.ui.char_drag.as_ref().is_some_and(|draft| {
@@ -1740,7 +1944,7 @@ fn changed_row(
                     let Some(point) = event.points.iter().find(|point| point.changed) else {
                         return;
                     };
-                    let x = point.location.x.0;
+                    let x = point.location.x.0 + scroll.at();
                     let char = char_at(x).min(label_len);
                     touch_handle.update(move |s| match event.phase {
                         TouchPhase::Start => {

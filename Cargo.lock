@@ -4938,6 +4938,7 @@ dependencies = [
  "turbogit-engine",
  "turbogit-engine-api",
  "turbogit-services",
+ "unicode-width",
 ]
 
 [[package]]
