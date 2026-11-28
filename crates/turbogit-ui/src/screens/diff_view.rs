@@ -128,6 +128,16 @@ impl std::ops::Deref for DiffWindow {
     }
 }
 
+impl DiffData {
+    /// Two layouts exist in one body: nsh-base's `DiffView` over the patch.
+    /// The staging fallback paints one column, and an image or binary pane
+    /// has no lines to lay out twice, so the toolbar's switch is offered
+    /// only where the press can change the rows.
+    fn splits(&self) -> bool {
+        self.pane_kind == PaneKind::Text && !self.staged_live
+    }
+}
+
 /// The line the user last pressed, keyed by comparison: hunk and ordinal in
 /// the appliable patch, plus the displayed number for the caret.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -743,12 +753,17 @@ fn diff_toolbar(
         .gap(px(data::SPACING_X))
         .px(px(data::PANEL_PADDING))
         .py(px(data::SPACING_Y))
-        .child(segmented(
-            "Side-by-Side",
-            "Unified",
-            mode_split,
-            move || mode_handle.set(!mode_handle.get()),
-            &test_ids::diff("mode"),
+        .child(when(
+            move || window.get().splits(),
+            move || {
+                segmented(
+                    "Side-by-Side",
+                    "Unified",
+                    mode_split,
+                    move || mode_handle.set(!mode_handle.get()),
+                    test_ids::diff("mode"),
+                )
+            },
         ))
         .child(diff_options(whitespace_handle, highlight_handle))
         .child(view().flex_1())
@@ -802,7 +817,7 @@ fn segmented(
     right_label: &'static str,
     value: Signal<bool>,
     toggle: impl Fn() + 'static,
-    test_id: &str,
+    test_id: String,
 ) -> impl IntoElement {
     let t = theme();
     let accent = t.accent;
@@ -846,7 +861,7 @@ fn segmented(
         .gap(px(1.0))
         .rounded(px(data::CONTROL_RADIUS))
         .bg(muted)
-        .test_id(test_id)
+        .test_id(&test_id)
         .child(band(left_label, true, Arc::new(move || left_toggle())))
         .child(band(right_label, false, Arc::new(move || right_toggle())))
 }

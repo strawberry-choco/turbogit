@@ -107,7 +107,12 @@ fn the_layout_switch_moves_a_replaced_line_into_two_columns() {
     app.wait_until(
         "the replacement's both sides paint",
         std::time::Duration::from_secs(15),
-        |screen| screen.texts().iter().any(|text| text.trim() == "new-cell-word"),
+        |screen| {
+            screen
+                .texts()
+                .iter()
+                .any(|text| text.trim() == "new-cell-word")
+        },
     )
     .unwrap();
     assert!(
@@ -128,16 +133,11 @@ fn the_layout_switch_moves_a_replaced_line_into_two_columns() {
         "the pair shares a row",
         std::time::Duration::from_secs(15),
         |screen| {
-            let rows: Vec<f32> = ["old-cell-word", "new-cell-word"]
-                .iter()
-                .filter_map(|word| {
-                    screen.layout_nodes().iter().find_map(|node| {
-                        let text = node.text.as_ref()?.text.text.trim();
-                        (text == *word).then_some(node.bounds.origin.y.0)
-                    })
-                })
-                .collect();
-            rows.len() == 2 && (rows[0] - rows[1]).abs() < 1.0
+            let y = |word| cell_of(screen, word).map(|(_, y)| y);
+            matches!(
+                (y("old-cell-word"), y("new-cell-word")),
+                (Some(del), Some(add)) if (del - add).abs() < 1.0
+            )
         },
     )
     .unwrap();
@@ -155,15 +155,15 @@ fn the_layout_switch_moves_a_replaced_line_into_two_columns() {
 }
 
 /// The origin of the text that reads `word`, trimmed.
+fn cell_of(screen: &nsh_testing::Screen, word: &str) -> Option<(f32, f32)> {
+    screen.layout_nodes().iter().find_map(|node| {
+        let text = node.text.as_ref()?.text.text.trim();
+        (text == word).then_some((node.bounds.origin.x.0, node.bounds.origin.y.0))
+    })
+}
+
 fn cell(app: &support::Mounted, word: &str) -> (f32, f32) {
-    app.screen()
-        .layout_nodes()
-        .iter()
-        .find_map(|node| {
-            let text = node.text.as_ref()?.text.text.trim();
-            (text == word).then_some((node.bounds.origin.x.0, node.bounds.origin.y.0))
-        })
-        .unwrap_or_else(|| panic!("`{word}` paints"))
+    cell_of(app.screen(), word).unwrap_or_else(|| panic!("`{word}` paints"))
 }
 
 #[test]

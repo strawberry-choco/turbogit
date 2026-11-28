@@ -21,7 +21,8 @@ textual; rename headers remain metadata attached above a normal text diff.
 ## Consequences
 
 - The unified ⇄ side-by-side toggle has no effect on image or binary
-  files; there is no second layout to switch to.
+  files; there is no second layout to switch to. ADR-0037 takes the next
+  step and does not render the toggle on those panes.
 - Granular staging verbs (hunk gutter buttons, palette Stage/Unstage Hunk)
   never apply to image/binary panes, there are no hunks. Rename headers
   are likewise metadata, never stageable text.
