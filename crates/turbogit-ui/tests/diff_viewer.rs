@@ -148,6 +148,25 @@ fn a_fully_staged_file_still_answers_the_combined_read() {
 }
 
 #[test]
+fn the_staging_preview_offers_no_layout_switch() {
+    let project = Project::new();
+    let repo = repo_mixed(&project);
+    let mut app = preview_app(&project, &repo, "file.txt");
+    app.wait_for("id:diff:list")
+        .expect("the staging fallback mounts");
+
+    assert!(
+        app.screen().matches("id:diff:options").unwrap(),
+        "the toolbar around the missing switch still paints"
+    );
+    assert!(
+        !app.screen().matches("id:diff:mode").unwrap(),
+        "a one-column body offers no switch: {:?}",
+        app.screen().texts()
+    );
+}
+
+#[test]
 fn the_toolbar_counts_the_changes_and_steps_between_the_hunks() {
     let project = Project::new();
     let repo = repo_two_hunks(&project);

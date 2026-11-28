@@ -87,6 +87,86 @@ fn the_open_diff_verb_paints_the_selected_files_diff_and_offers_no_staging() {
 }
 
 #[test]
+fn the_layout_switch_moves_a_replaced_line_into_two_columns() {
+    let project = Project::new();
+    let alpha = project.path().join("alpha");
+    std::fs::create_dir_all(&alpha).unwrap();
+    git(&alpha, &["init", "-q", "-b", "main"]);
+    git(&alpha, &["config", "user.email", "test@example.com"]);
+    git(&alpha, &["config", "user.name", "Test"]);
+    commit_file(&alpha, "tracked.txt", "old-cell-word\n", "the base commit");
+    commit_file(
+        &alpha,
+        "tracked.txt",
+        "new-cell-word\n",
+        "the replacement commit",
+    );
+
+    let mut app = log_app(&project, &alpha);
+    open_commit_file(&mut app, "the replacement commit");
+    app.wait_until(
+        "the replacement's both sides paint",
+        std::time::Duration::from_secs(15),
+        |screen| screen.texts().iter().any(|text| text.trim() == "new-cell-word"),
+    )
+    .unwrap();
+    assert!(
+        app.screen().matches("id:diff:mode").unwrap(),
+        "the read-only pane is the body with two layouts, so it offers the switch"
+    );
+
+    let (_, del_y) = cell(&app, "old-cell-word");
+    let (_, add_y) = cell(&app, "new-cell-word");
+    assert!(
+        (del_y - add_y).abs() > 1.0,
+        "unified stacks the pair on two rows: {del_y} against {add_y}"
+    );
+
+    app.press("label:Side-by-Side")
+        .expect("the Side-by-Side band is pressable");
+    app.wait_until(
+        "the pair shares a row",
+        std::time::Duration::from_secs(15),
+        |screen| {
+            let rows: Vec<f32> = ["old-cell-word", "new-cell-word"]
+                .iter()
+                .filter_map(|word| {
+                    screen.layout_nodes().iter().find_map(|node| {
+                        let text = node.text.as_ref()?.text.text.trim();
+                        (text == *word).then_some(node.bounds.origin.y.0)
+                    })
+                })
+                .collect();
+            rows.len() == 2 && (rows[0] - rows[1]).abs() < 1.0
+        },
+    )
+    .unwrap();
+
+    let (del_x, del_y) = cell(&app, "old-cell-word");
+    let (add_x, add_y) = cell(&app, "new-cell-word");
+    assert!(
+        (del_y - add_y).abs() < 1.0,
+        "a split pair shares one row: {del_y} against {add_y}"
+    );
+    assert!(
+        add_x > del_x + 100.0,
+        "the two cells sit in two columns: {del_x} against {add_x}"
+    );
+}
+
+/// The origin of the text that reads `word`, trimmed.
+fn cell(app: &support::Mounted, word: &str) -> (f32, f32) {
+    app.screen()
+        .layout_nodes()
+        .iter()
+        .find_map(|node| {
+            let text = node.text.as_ref()?.text.text.trim();
+            (text == word).then_some((node.bounds.origin.x.0, node.bounds.origin.y.0))
+        })
+        .unwrap_or_else(|| panic!("`{word}` paints"))
+}
+
+#[test]
 fn closing_the_diff_window_closes_the_window() {
     let project = Project::new();
     let repo = seeded_project(&project);
