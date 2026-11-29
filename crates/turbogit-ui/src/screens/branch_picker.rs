@@ -236,7 +236,9 @@ fn picker_body(handle: AppHandle, open: Signal<bool>) -> impl IntoElement {
                 .test_id(&test_ids::picker("current")),
         );
     }
-    let entries = handle.peek(|s| entries(s, &repo));
+    // Kept for the press: the control's id is looked up here so `choose` gets
+    // the entry the row was painted from, not a string it decodes.
+    let entries = std::rc::Rc::new(handle.peek(|s| entries(s, &repo)));
     let items: Vec<CommandItem> = entries
         .iter()
         .map(|entry| CommandItem::new(entry.id(), entry.label()).group(entry.group()))
@@ -262,9 +264,11 @@ fn picker_body(handle: AppHandle, open: Signal<bool>) -> impl IntoElement {
             })
             .on_select({
                 let handle = handle.clone();
+                let entries = entries.clone();
                 move |id: &str| {
-                    let id = id.to_string();
-                    handle.update(move |s| choose(s, &id));
+                    if let Some(entry) = entries.iter().find(|entry| entry.id() == id).cloned() {
+                        handle.update(move |s| choose(s, &entry));
+                    }
                     close.set(false);
                 }
             }),
@@ -314,7 +318,7 @@ fn picker_body(handle: AppHandle, open: Signal<bool>) -> impl IntoElement {
 
 /// Checks the row out: the local branch with its preflights, the remote as a
 /// new local, the tag detached.
-pub fn choose(state: &mut AppState, id: &str) {
+pub fn choose(state: &mut AppState, entry: &Entry) {
     let Some(root_id) = picker_root(state) else {
         return;
     };
@@ -322,24 +326,21 @@ pub fn choose(state: &mut AppState, id: &str) {
         return;
     };
     state.ui.branches_popup = false;
-    if let Some(name) = id.strip_prefix("tag:") {
-        state.checkout_detached_op(&root_id, name);
-        return;
-    }
-    if let Some(rest) = id.strip_prefix("local:") {
-        if let Some(branch) = repo
-            .branches
-            .iter()
-            .find(|b| b.name == rest && b.kind == BranchKind::Local)
-            .cloned()
-        {
-            checkout_branch(state, &root_id, &branch);
+    match entry {
+        Entry::Tag { name } => state.checkout_detached_op(&root_id, name),
+        Entry::Local { name } => {
+            if let Some(branch) = repo
+                .branches
+                .iter()
+                .find(|b| &b.name == name && b.kind == BranchKind::Local)
+                .cloned()
+            {
+                checkout_branch(state, &root_id, &branch);
+            }
         }
-        return;
-    }
-    if let Some(rest) = id.strip_prefix("remote:") {
-        let name = rest.split_once(':').map_or(rest, |(_, name)| name);
-        state.checkout_branch_op(&root_id, BranchKind::Remote, name);
+        Entry::Remote { name, .. } => {
+            state.checkout_branch_op(&root_id, BranchKind::Remote, name);
+        }
     }
 }
 
