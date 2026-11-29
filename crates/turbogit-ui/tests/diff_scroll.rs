@@ -1,5 +1,5 @@
-//! A long diff line is cut at its column's edge and the column scrolls
-//! sideways; it never wraps onto the rows below.
+//! A long diff line is cut at its column's edge and the columns scroll
+//! sideways together; it never wraps onto the rows below.
 
 mod support;
 
@@ -14,12 +14,18 @@ use test_support::git_seed::git;
 
 const FILE: &str = "lines.txt";
 
+/// A line `len` characters wide, cycling through the alphabet from `from` so
+/// two of them never read alike.
+fn wide_line(from: u8, len: usize) -> String {
+    (0..len)
+        .map(|at| char::from(from + (at % 26) as u8))
+        .collect()
+}
+
 /// A line three hundred characters wide, far past any column the harness
 /// mounts.
 fn long_line() -> String {
-    (0..320)
-        .map(|at| char::from(b'a' + (at % 26) as u8))
-        .collect()
+    wide_line(b'a', 320)
 }
 
 /// `old` replaced by `new`, with two short context lines after the pair so a
@@ -189,12 +195,9 @@ fn the_bar_reaches_the_end_of_the_longest_line() {
 }
 
 #[test]
-fn each_split_column_scrolls_alone() {
+fn both_split_columns_move_by_the_same_pixels() {
     let project = Project::new();
-    let old: String = (0..320)
-        .map(|at| char::from(b'A' + (at % 26) as u8))
-        .collect();
-    let mut app = seed(&project, &old, &long_line());
+    let mut app = seed(&project, &wide_line(b'A', 160), &long_line());
     app.press("label:Side-by-Side")
         .expect("the Side-by-Side band is pressable");
     app.wait_for("id:diff:hscroll:old")
@@ -203,27 +206,76 @@ fn each_split_column_scrolls_alone() {
         .expect("the new column's bar paints");
     app.wait(Duration::from_millis(300)).unwrap();
 
-    let add_before = probe(&app, "diff:add:2");
-    let del_before = probe(&app, "diff:del:2");
+    let add_before = probe(&app, "diff:add:2").0;
+    let del_before = probe(&app, "diff:del:2").0;
     app.drag(
-        "id:diff:hscroll:thumb:new",
-        point(Points(120.0), Points(0.0)),
+        "id:diff:hscroll:thumb:old",
+        point(Points(20.0), Points(0.0)),
     )
-    .expect("the new column's thumb hears the drag");
+    .expect("the old column's thumb hears the drag");
     app.wait(Duration::from_millis(300)).unwrap();
 
-    let add_after = probe(&app, "diff:add:2");
-    let del_after = probe(&app, "diff:del:2");
+    let add_moved = add_before - probe(&app, "diff:add:2").0;
+    let del_moved = del_before - probe(&app, "diff:del:2").0;
     assert!(
-        add_after.0 < add_before.0 - 1.0,
-        "the new column's text stays at {}",
-        add_after.0
+        del_moved > 10.0,
+        "the dragged column moved {del_moved} points, too little to compare"
     );
     assert!(
-        (del_after.0 - del_before.0).abs() < 0.5,
-        "the old column moved from {} to {} with the new one",
-        del_before.0,
-        del_after.0
+        (add_moved - del_moved).abs() < 0.5,
+        "the columns moved {del_moved} and {add_moved} points apart"
+    );
+}
+
+#[test]
+fn a_pinned_column_catches_up_when_the_other_comes_back() {
+    let project = Project::new();
+    // The old line is three times the added one, so the left column can move
+    // three times as far before it reaches its own end.
+    let mut app = seed(&project, &long_line(), &wide_line(b'A', 100));
+    app.press("label:Side-by-Side")
+        .expect("the Side-by-Side band is pressable");
+    app.wait_for("id:diff:hscroll:old")
+        .expect("the old column's bar paints");
+    app.wait_for("id:diff:hscroll:new")
+        .expect("the new column's bar paints");
+    app.wait(Duration::from_millis(300)).unwrap();
+    let add_start = probe(&app, "diff:add:2").0;
+    let del_start = probe(&app, "diff:del:2").0;
+
+    // Halfway along the long column is past the short one's end.
+    app.drag("id:diff:hscroll:old", point(Points(0.0), Points(0.0)))
+        .expect("the old column's track takes a press");
+    app.wait(Duration::from_millis(300)).unwrap();
+    let add_pinned = probe(&app, "diff:add:2").0;
+    let del_pinned = probe(&app, "diff:del:2").0;
+    assert!(
+        del_start - del_pinned > 10.0 && add_start - add_pinned > 10.0,
+        "both columns move: {del_pinned} and {add_pinned}"
+    );
+    assert!(
+        del_start - del_pinned > add_start - add_pinned + 10.0,
+        "the short column stopped first: {} against {}",
+        add_start - add_pinned,
+        del_start - del_pinned
+    );
+
+    // Back to a place both columns can show: the overshoot left no trace, and
+    // they sit at the same position again.
+    app.drag("id:diff:hscroll:new", point(Points(0.0), Points(0.0)))
+        .expect("the new column's track takes a press");
+    app.wait(Duration::from_millis(300)).unwrap();
+    let add_back = probe(&app, "diff:add:2").0;
+    let del_back = probe(&app, "diff:del:2").0;
+    assert!(
+        (add_start - add_back) > 1.0,
+        "the short column came back into its own range: {add_back}"
+    );
+    assert!(
+        ((add_start - add_back) - (del_start - del_back)).abs() < 0.5,
+        "the columns sit {} and {} points in, not at one place",
+        add_start - add_back,
+        del_start - del_back
     );
 }
 

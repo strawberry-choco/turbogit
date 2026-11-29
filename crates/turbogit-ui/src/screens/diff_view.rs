@@ -647,12 +647,11 @@ pub fn render_target(
         let probe_handle = handle.clone();
         probe_handle.update_with(|s| plan(s, &target, change.clone()))
     })));
-    // Where each column is scrolled to, and the pane's width: view state that
+    // Where the pane is scrolled to sideways, and its width: view state that
     // outlives the body a rebuild replaces, since a row's viewport is read off
     // it before the list lays out again.
     let sideways = Sideways {
-        left: signal(0.0f32),
-        right: signal(0.0f32),
+        offset: signal(0.0f32),
         width: signal(0.0f32),
     };
     let tick = handle.clone();
@@ -678,8 +677,7 @@ pub fn render_target(
             return;
         }
         if next.key != held.key {
-            tick_sideways.left.set(0.0);
-            tick_sideways.right.set(0.0);
+            tick_sideways.offset.set(0.0);
         }
         if next.key != held.key
             || next.rows != held.rows
@@ -1227,14 +1225,14 @@ fn staging_rows(
     let unified_viewport = computed(move || (width.get() - TEXT_X).max(0.0));
     let side_viewport = computed(move || ((width.get() - CELL_GAP) / 2.0 - TEXT_X).max(0.0));
     let columns = Columns {
-        unified: AxisScroll::new(sideways.left, unified_viewport, cols as f32 * CHAR_WIDTH),
+        unified: AxisScroll::new(sideways.offset, unified_viewport, cols as f32 * CHAR_WIDTH),
         old: AxisScroll::new(
-            sideways.left,
+            sideways.offset,
             side_viewport,
             split_cols[0] as f32 * CHAR_WIDTH,
         ),
         new: AxisScroll::new(
-            sideways.right,
+            sideways.offset,
             side_viewport,
             split_cols[1] as f32 * CHAR_WIDTH,
         ),
@@ -1272,19 +1270,18 @@ fn staging_rows(
         }))
 }
 
-/// What one staging pane remembers sideways: each column's offset, and the
-/// width the columns are measured against. It lives beside the layout and
+/// What one staging pane remembers sideways: one position both columns share,
+/// and the width they are measured against. It lives beside the layout and
 /// selection signals, so a rebuild of the rows keeps the reader's place.
 #[derive(Clone, Copy)]
 struct Sideways {
-    left: Signal<f32>,
-    right: Signal<f32>,
+    offset: Signal<f32>,
     width: Signal<f32>,
 }
 
-/// The three columns a staging comparison paints, each with its own
-/// sideways position: the unified pane, and the split pair. Unified reads
-/// the left offset, so switching layouts keeps the reader's place.
+/// The three columns a staging comparison paints: the unified pane and the
+/// split pair. They read one sideways position, so a press on either bar moves
+/// both columns by the same pixels and switching layouts keeps the place.
 #[derive(Clone, Copy)]
 struct Columns {
     unified: AxisScroll,
