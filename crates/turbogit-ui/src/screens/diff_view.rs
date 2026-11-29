@@ -310,12 +310,6 @@ fn rows_for(
         granular::preview_status(state, Some(change)) == ChangeStatus::Conflicted
     });
     let gaps = model.gaps();
-    let gap_before: HashMap<usize, u32> = gaps
-        .gaps
-        .iter()
-        .enumerate()
-        .filter_map(|(at, gap)| gap.below.map(|hunk| (hunk, at as u32)))
-        .collect();
     let mut rows = PlanRows {
         unified: Vec::new(),
         split: Vec::new(),
@@ -326,8 +320,8 @@ fn rows_for(
         match disp {
             DisplayRow::Full(row) => match row.kind {
                 RowKind::Hunk => {
-                    if let Some(gap) = gap_before.get(&row.hunk) {
-                        push_gap(&mut rows, state, value, key, *gap);
+                    if let Some(gap) = gaps.before_hunk(row.hunk) {
+                        push_gap(&mut rows, state, value, key, gap);
                     }
                     let hunk = RowData::Hunk {
                         text: row.text.clone(),
@@ -372,9 +366,11 @@ fn rows_for(
             }
         }
     }
-    for (at, gap) in gaps.gaps.iter().enumerate() {
-        if gap.below.is_none() {
-            push_gap(&mut rows, state, value, key, at as u32);
+    // Tails land after the whole walk: a display row carries no file to anchor
+    // one to its own last body row.
+    for file in 0..model.files.len() {
+        if let Some(gap) = gaps.eof_gap(file) {
+            push_gap(&mut rows, state, value, key, gap);
         }
     }
     for row in &rows.unified {
