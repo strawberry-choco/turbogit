@@ -78,9 +78,14 @@ fn scope_select(
     test_id: &str,
     set_root: impl Fn(&mut AppState, &RootId) + Copy + 'static,
 ) -> impl IntoElement {
+    // An option's value is its repository's own path, not its directory name:
+    // two roots may share a basename, and a name does not say which of them was
+    // chosen. The round trip is lossy for a root whose path is not UTF-8 — its
+    // value carries replacement characters, so it resolves to no root at all
+    // (`Path` equality), or, worse, to a root whose path really is that spelling.
     let items: Vec<SelectItem> = roots(handle)
         .into_iter()
-        .map(|(_, name)| SelectItem::new(name.clone(), name))
+        .map(|(root, title)| SelectItem::new(root.as_path().to_string_lossy().into_owned(), title))
         .collect();
     let shown = chosen
         .map(|root| root.name())
@@ -102,14 +107,14 @@ fn scope_select(
                 .label(move || SharedString::from("Change…"))
                 .test_id(test_id)
                 .on_change(move |value: &SharedString| {
-                    let name = value.to_string();
+                    let path = std::path::PathBuf::from(value.as_str());
                     let set_root = shared.clone();
                     press.update(move |s| {
                         if let Some(id) = s
                             .multi
                             .roots
                             .iter()
-                            .find(|r| r.id.name() == name)
+                            .find(|r| r.id.as_path() == path.as_path())
                             .map(|r| r.id.clone())
                         {
                             set_root(s, &id);

@@ -197,6 +197,55 @@ fn the_reverse_field_changes_the_bytes_the_settings_hand_over() {
     assert!(payload.contains("+two"), "and restores what HEAD holds");
 }
 
+/// A repository named `name` in which `file` is modified and nothing else is.
+fn dirty_named_repo(project: &Project, name: &str, file: &str) -> PathBuf {
+    let repo = support::seeded_repo(project.path(), name);
+    commit(&repo, file, "one\ntwo\n", "seed the file");
+    std::fs::write(repo.join(file), "one\nTWO\n").unwrap();
+    repo
+}
+
+#[test]
+fn choosing_a_repository_makes_it_the_origin_of_the_patch() {
+    let project = Project::new();
+    let first = dirty_named_repo(&project, "alpha", "alpha.txt");
+    let second = dirty_named_repo(&project, "beta", "beta.txt");
+    let mut app = for_roots_seeded(project.path(), &[first, second], |s| {
+        let root = s.multi.roots[0].id.clone();
+        s.ui.dlg.create_patch_root = Some(root);
+        s.ui.dlg.create_patch_origin = Some(PatchOrigin::LocalChanges { paths: Vec::new() });
+        s.ui.dlg.create_patch_comment = "Switch repositories".to_string();
+        create_patch::from_comment(s);
+        create_patch::sync(s);
+        s.ui.dialog = Some(Dialog::PatchFileSettings);
+    });
+    app.first_render().expect("the shell mounts");
+    app.wait_for("id:dialog:patch-file-settings")
+        .expect("the settings dialog paints");
+    assert!(
+        painted_paths(&app).contains("alpha.txt"),
+        "the dialog starts over the first repository: {}",
+        painted_paths(&app)
+    );
+    app.press("text:Change…")
+        .expect("the repository select opens");
+    let option = "role:listbox >> text:beta";
+    app.wait_for(option)
+        .expect("the second repository is offered");
+    app.press(option).expect("the second repository is chosen");
+    app.wait_for("text:Patch File Settings · beta")
+        .expect("the dialog names the repository it now reads");
+    let paths = painted_paths(&app);
+    assert!(
+        paths.contains("beta.txt"),
+        "the patch is read from the repository the select named: {paths}"
+    );
+    assert!(
+        !paths.contains("alpha.txt"),
+        "and no longer from the one it replaced: {paths}"
+    );
+}
+
 #[test]
 fn the_encoding_field_is_read_back_off_the_written_file() {
     let project = Project::new();
