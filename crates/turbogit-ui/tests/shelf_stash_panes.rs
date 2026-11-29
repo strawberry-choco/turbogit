@@ -219,6 +219,40 @@ fn the_stash_pane_lists_the_roots_entries() {
     );
 }
 
+/// git's stash list is not this app's to own: a terminal, a script or another
+/// window can add an entry while the pane has a listing cached, so opening
+/// the tab has to be the read that answers it.
+#[test]
+fn reopening_the_stash_tab_reads_gits_list_again() {
+    let project = Project::new();
+    let repo = repo(&project, "alpha");
+    let mut app = stash_app(&project, std::slice::from_ref(&repo));
+    app.wait_until(
+        "a clean repository opens on the stash pane's empty state",
+        std::time::Duration::from_secs(10),
+        |screen| {
+            screen
+                .texts()
+                .iter()
+                .any(|text| text.contains("Nothing is stashed in this repository"))
+        },
+    )
+    .unwrap();
+    // So the listing is settled before git gains the entry below. A pane
+    // that won this race would pass without ever having read anything.
+    app.wait(std::time::Duration::from_secs(1)).unwrap();
+
+    park_edit(&repo, "made-later", "later work\n");
+    assert_eq!(stash_list(&repo).len(), 1, "git holds one entry now");
+
+    app.press("id:changes:subtab:local").unwrap();
+    app.wait_for("id:changes:card")
+        .expect("the local changes body is back");
+    app.press("id:changes:subtab:stash").unwrap();
+    app.wait_for("text:stash@{0}")
+        .expect("the reopened tab reads the entry git holds now");
+}
+
 #[test]
 fn the_stash_pane_states_keep_and_drop_once() {
     let project = Project::new();
@@ -296,6 +330,16 @@ fn pop_stash_removes_the_entry_its_own_row_names() {
         "older work\n",
         "the work that came back is the clicked row's own content"
     );
+    app.wait_until(
+        "the pane drops the popped row and keeps the survivor",
+        std::time::Duration::from_secs(15),
+        |screen| {
+            let texts = screen.texts();
+            texts.iter().any(|text| text.contains("newer"))
+                && !texts.iter().any(|text| text.contains("older"))
+        },
+    )
+    .unwrap();
 }
 
 #[test]
