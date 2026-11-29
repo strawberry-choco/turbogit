@@ -128,17 +128,46 @@ fn stash_row_of(root: RootId, stash: &Stash) -> StashRow {
     }
 }
 
-fn fetch_cold_stashes(state: &mut AppState) {
-    let cold: Vec<RootId> = state
-        .multi
-        .roots
-        .iter()
-        .map(|root| root.id.clone())
+/// Asks every root for its stash listing. Opening the Stash tab is the read:
+/// git's list changes outside this app (a terminal, a script, another window),
+/// and none of those changes reaches an invalidation here.
+fn read_stashes(state: &mut AppState) {
+    for id in root_ids(state) {
+        state.fetch_stashes(id);
+    }
+}
+
+/// Asks again for the roots an invalidation dropped, and no others. A Refresh
+/// or one of this pane's own verbs empties the cache, and until something
+/// refills it the pane has no listing to answer with.
+fn refill_cold_stashes(state: &mut AppState) {
+    let cold: Vec<RootId> = root_ids(state)
+        .into_iter()
         .filter(|id| state.caches.stashes(id).is_none())
         .collect();
     for id in cold {
         state.fetch_stashes(id);
     }
+}
+
+fn root_ids(state: &AppState) -> Vec<RootId> {
+    state
+        .multi
+        .roots
+        .iter()
+        .map(|root| root.id.clone())
+        .collect()
+}
+
+/// Whether every root's listing has been read and is empty. The empty state
+/// speaks for git only then; a listing still in flight is not "nothing".
+fn stashes_read_and_empty(state: &AppState) -> bool {
+    state.multi.roots.iter().all(|root| {
+        state
+            .caches
+            .stashes(&root.id)
+            .is_some_and(|rows| rows.is_empty())
+    })
 }
 
 /// The Shelf route: its own two-pane strip over the same bodies the Commit
@@ -331,15 +360,18 @@ fn shelf_row_view(handle: AppHandle, row: ShelfRow) -> impl IntoElement {
 }
 
 /// The Stash pane: the entry's git ref, its message, and the apply/pop/delete
-/// verbs.
+/// verbs. Opening it reads; see [`read_stashes`].
 pub fn stash_pane(handle: AppHandle) -> impl IntoElement {
     let t = theme();
-    let window = signal(StashWindow(Arc::new(handle.peek(stash_rows))));
+    let window = signal(StashWindow(Arc::new(handle.update_with(|s| {
+        read_stashes(s);
+        stash_rows(s)
+    }))));
     let tick = handle.clone();
     let tick_window = window;
     set_interval(Duration::from_millis(TICK_MS), move || {
         let rows = tick.update_with(|s| {
-            fetch_cold_stashes(s);
+            refill_cold_stashes(s);
             stash_rows(s)
         });
         // The write above bumps the revision, and a binding it re-runs can
@@ -356,7 +388,7 @@ pub fn stash_pane(handle: AppHandle) -> impl IntoElement {
     let stash_handle = handle.clone();
     let row_handle = handle.clone();
     let row_window = window;
-    let empty_cond = window;
+    let empty_handle = handle.clone();
     view()
         .flex_1()
         .flex_col()
@@ -392,7 +424,7 @@ pub fn stash_pane(handle: AppHandle) -> impl IntoElement {
             move |row, _| stash_row_view(row_handle.clone(), row.get()),
         ))
         .child(when(
-            move || empty_cond.get().is_empty(),
+            move || empty_handle.read(stashes_read_and_empty),
             move || {
                 let t = theme();
                 text(STASH_EMPTY)

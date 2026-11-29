@@ -1308,11 +1308,13 @@ impl AppState {
         });
     }
 
+    /// Asks git for `root`'s stash listing. The listing changes outside this
+    /// app, so a surface asks again rather than trusting whatever the cache
+    /// already holds; only the in-flight dedupe below stands in the way.
     pub fn fetch_stashes(&mut self, root: RootId) {
-        if self.caches.stashes(&root).is_some()
-            || !self
-                .fetch_admission
-                .admit(InflightFetch::Stashes(root.clone()))
+        if !self
+            .fetch_admission
+            .admit(InflightFetch::Stashes(root.clone()))
         {
             return;
         }
