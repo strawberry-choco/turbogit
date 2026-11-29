@@ -621,6 +621,16 @@ fn remote_collapsed(state: &AppState, root: &RootId, remote: &str) -> bool {
         .contains(&(root.clone(), remote.to_string()))
 }
 
+/// A branch row's tree id, from the same three facts a row is built with, so
+/// the row and the model's selected id cannot spell it differently.
+fn branch_row_id(root: &RootId, kind: BranchKind, name: &str) -> String {
+    let kind = match kind {
+        BranchKind::Local => "local",
+        BranchKind::Remote => "remote",
+    };
+    format!("{}:branch:{kind}:{name}", root.name())
+}
+
 fn push_nodes(
     rows: &mut Vec<TreeEntryProps>,
     info: &mut HashMap<String, RowInfo>,
@@ -628,21 +638,13 @@ fn push_nodes(
     node_matches: &mut usize,
     nodes: &[BranchNode],
     prefix: &str,
-    selected: &Option<(String, String)>,
+    selected: &Option<(RootId, BranchKind, String)>,
 ) {
     for node in nodes {
         match node {
             BranchNode::Leaf(leaf) => {
                 *node_matches += 1;
-                let id = format!(
-                    "{}:branch:{}:{}",
-                    leaf.root.name(),
-                    match leaf.branch.kind {
-                        BranchKind::Local => "local",
-                        BranchKind::Remote => "remote",
-                    },
-                    leaf.branch.name
-                );
+                let id = branch_row_id(&leaf.root, leaf.branch.kind, &leaf.branch.name);
                 info.insert(
                     id.clone(),
                     RowInfo::Leaf {
@@ -650,9 +652,13 @@ fn push_nodes(
                         label: leaf.label.clone(),
                         branch: leaf.branch.clone(),
                         active: leaf.active,
-                        selected: selected.as_ref().is_some_and(|(sel_root, sel_name)| {
-                            sel_root == &leaf.root.name() && sel_name == &leaf.branch.name
-                        }),
+                        selected: selected.as_ref().is_some_and(
+                            |(sel_root, sel_kind, sel_name)| {
+                                sel_root == &leaf.root
+                                    && *sel_kind == leaf.branch.kind
+                                    && sel_name == &leaf.branch.name
+                            },
+                        ),
                     },
                 );
                 rows.push(TreeEntryProps::new(id, leaf.label.clone()));
@@ -711,19 +717,7 @@ pub fn build_tree_model(state: &AppState) -> TreeModel {
         .roots
         .iter()
         .any(|root| !root.branches.is_empty() || root.head.is_some());
-    let selected: Option<(String, String)> = state
-        .ui
-        .branches_tree
-        .selected_root
-        .as_ref()
-        .and_then(|root| {
-            state
-                .ui
-                .branches_tree
-                .selected
-                .as_ref()
-                .map(|name| (root.name(), name.clone()))
-        });
+    let selected = state.ui.branches_tree.selected.clone();
 
     let mut rows = Vec::new();
     let mut info = HashMap::new();
@@ -1003,16 +997,9 @@ pub fn build_tree_model(state: &AppState) -> TreeModel {
     let selected = state
         .ui
         .branches_tree
-        .selected_root
+        .selected
         .as_ref()
-        .and_then(|root| {
-            state
-                .ui
-                .branches_tree
-                .selected
-                .as_ref()
-                .map(|name| SharedString::from(format!("{}:branch:local:{name}", root.name())))
-        });
+        .map(|(root, kind, name)| SharedString::from(branch_row_id(root, *kind, name)));
 
     TreeModel {
         rows,
@@ -1039,7 +1026,8 @@ struct TreeKey {
     collapsed_remotes: Vec<(String, String)>,
     revealed: Vec<String>,
     groups: (bool, bool, bool),
-    selected: Option<String>,
+    // Mirrors the state's selected identity, so a fact added to the selection is a fact the key notices.
+    selected: Option<(String, BranchKind, String)>,
     busy: bool,
 }
 
@@ -1094,7 +1082,12 @@ fn tree_key(state: &AppState) -> TreeKey {
             state.ui.branches_tree.groups.remote,
             state.ui.branches_tree.groups.tags,
         ),
-        selected: state.ui.branches_tree.selected.clone(),
+        selected: state
+            .ui
+            .branches_tree
+            .selected
+            .as_ref()
+            .map(|(root, kind, name)| (root.name(), *kind, name.clone())),
         busy: state.ui.busy,
     }
 }
@@ -1929,19 +1922,17 @@ fn toggle_expansion(state: &mut AppState, row: &RowInfo) {
     }
 }
 
-/// Selects the row: a leaf writes its root and branch; any other row clears
-/// the selection.
+/// Selects the row: a leaf writes its repository, kind and name; any other
+/// row clears the selection.
 fn select_row(state: &mut AppState, row: &RowInfo) {
     let RowInfo::Leaf { root, branch, .. } = row else {
         state.ui.branches_tree.selected = None;
-        state.ui.branches_tree.selected_root = None;
         return;
     };
     if state.multi.by_id(root).is_none() {
         return;
     }
-    state.ui.branches_tree.selected = Some(branch.name.clone());
-    state.ui.branches_tree.selected_root = Some(root.clone());
+    state.ui.branches_tree.selected = Some((root.clone(), branch.kind, branch.name.clone()));
     state.ui.branches_tree.context_menu = None;
 }
 
