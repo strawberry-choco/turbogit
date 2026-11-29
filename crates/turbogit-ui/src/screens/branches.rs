@@ -621,13 +621,11 @@ fn remote_collapsed(state: &AppState, root: &RootId, remote: &str) -> bool {
         .contains(&(root.clone(), remote.to_string()))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn push_nodes(
     rows: &mut Vec<TreeEntryProps>,
     info: &mut HashMap<String, RowInfo>,
     expanded: &mut Vec<SharedString>,
     node_matches: &mut usize,
-    root: &RootId,
     nodes: &[BranchNode],
     prefix: &str,
     selected: &Option<(String, String)>,
@@ -638,7 +636,7 @@ fn push_nodes(
                 *node_matches += 1;
                 let id = format!(
                     "{}:branch:{}:{}",
-                    root.name(),
+                    leaf.root.name(),
                     match leaf.branch.kind {
                         BranchKind::Local => "local",
                         BranchKind::Remote => "remote",
@@ -648,12 +646,12 @@ fn push_nodes(
                 info.insert(
                     id.clone(),
                     RowInfo::Leaf {
-                        root: root.clone(),
+                        root: leaf.root.clone(),
                         label: leaf.label.clone(),
                         branch: leaf.branch.clone(),
                         active: leaf.active,
                         selected: selected.as_ref().is_some_and(|(sel_root, sel_name)| {
-                            sel_root == &root.name() && sel_name == &leaf.branch.name
+                            sel_root == &leaf.root.name() && sel_name == &leaf.branch.name
                         }),
                     },
                 );
@@ -680,7 +678,6 @@ fn push_nodes(
                     info,
                     expanded,
                     node_matches,
-                    root,
                     children,
                     prefix,
                     selected,
@@ -779,7 +776,6 @@ pub fn build_tree_model(state: &AppState) -> TreeModel {
                         &mut info,
                         &mut expanded,
                         &mut matches,
-                        &section.root_id,
                         &locals,
                         &repo_key,
                         &selected,
@@ -833,7 +829,6 @@ pub fn build_tree_model(state: &AppState) -> TreeModel {
                                 &mut info,
                                 &mut expanded,
                                 &mut matches,
-                                &section.root_id,
                                 &nodes,
                                 &repo_key,
                                 &selected,
@@ -938,18 +933,15 @@ pub fn build_tree_model(state: &AppState) -> TreeModel {
         let mut local_entry = TreeEntryProps::new(local_id, format!("Local ({local_count})"));
         if local_open {
             let mut child_rows = Vec::new();
-            if let Some(section) = sections.first() {
-                push_nodes(
-                    &mut child_rows,
-                    &mut info,
-                    &mut expanded,
-                    &mut matches,
-                    &section.root_id,
-                    &locals,
-                    "all",
-                    &selected,
-                );
-            }
+            push_nodes(
+                &mut child_rows,
+                &mut info,
+                &mut expanded,
+                &mut matches,
+                &locals,
+                "all",
+                &selected,
+            );
             local_entry.children = child_rows;
         }
         rows.push(local_entry);
@@ -972,7 +964,6 @@ pub fn build_tree_model(state: &AppState) -> TreeModel {
                 &mut info,
                 &mut expanded,
                 &mut matches,
-                &root,
                 &nodes,
                 &repo,
                 &selected,

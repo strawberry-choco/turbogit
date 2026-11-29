@@ -57,3 +57,40 @@ fn a_delete_does_not_reach_into_the_other_repository_for_a_shared_name() {
         "alpha's shared branch must survive a delete aimed at beta's row"
     );
 }
+
+#[test]
+fn a_delete_with_repository_grouping_off_aims_at_the_rows_own_repository() {
+    let project = Project::new();
+    let alpha = support::branch_repo(project.path(), "alpha", &["shared"]);
+    let beta = support::branch_repo(project.path(), "beta", &["shared"]);
+    let mut app = branches_tab(project.path(), &[alpha.clone(), beta.clone()]);
+    app.on_dialog(|_| DialogAnswer::Press("OK".to_string()));
+
+    app.press("id:branches:settings").unwrap();
+    app.wait_for("id:branches:settings-menu").unwrap();
+    app.press("id:branches:toggle-repository").unwrap();
+    app.wait_until(
+        "the repository level is gone and each repository paints its own shared row",
+        Duration::from_secs(10),
+        |screen| {
+            !screen
+                .matches("id:branches:band:alpha:repo")
+                .unwrap_or(false)
+                && screen
+                    .matches("id:branches:row:alpha:shared")
+                    .unwrap_or(false)
+                && screen
+                    .matches("id:branches:row:beta:shared")
+                    .unwrap_or(false)
+        },
+    )
+    .unwrap();
+
+    open_branch_menu(&mut app, "beta", "shared");
+    press_menu(&mut app, "Delete branch");
+    wait_gone(&beta, "shared");
+    assert!(
+        listed(&alpha, "shared"),
+        "alpha's shared branch must survive a delete aimed at beta's row with grouping off"
+    );
+}
