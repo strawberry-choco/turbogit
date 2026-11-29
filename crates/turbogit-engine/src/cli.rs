@@ -1767,6 +1767,12 @@ impl GitExecutor for CliExecutor {
         Ok(())
     }
 
+    fn branch_reset_onto(&self, root: &Path, name: &str, start_point: &str) -> TgResult<()> {
+        let args = ["checkout", "-B", name, start_point];
+        self.run(root, &args)?;
+        Ok(())
+    }
+
     fn branch_checkout(&self, root: &Path, name: &str) -> TgResult<()> {
         let args = ["switch", name];
         self.run(root, &args)?;

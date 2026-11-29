@@ -68,6 +68,71 @@ fn checking_out_a_remote_branch_tracks_it() {
     );
 }
 
+#[test]
+fn resetting_an_existing_current_branch_moves_it_and_checks_it_out() {
+    let (_tmp, work) = repo_with_remote_branch();
+    std::fs::write(work.join("later.txt"), "later\n").unwrap();
+    git_with_env(&work, &["add", "."], &GitEnv::fixture());
+    git_with_env(&work, &["commit", "-q", "-m", "later"], &GitEnv::fixture());
+    git_with_env(&work, &["branch", "feat", "HEAD"], &GitEnv::fixture());
+    git_with_env(&work, &["checkout", "-q", "feat"], &GitEnv::fixture());
+    let start = git_stdout(&work, &["rev-parse", "origin/feat"]);
+    assert_ne!(
+        git_stdout(&work, &["rev-parse", "HEAD"]),
+        start,
+        "the fixture must start the branch away from the start point"
+    );
+
+    let mut state = AppState::for_roots(work.parent().unwrap(), std::slice::from_ref(&work));
+    let root = state.multi.roots[0].id.clone();
+
+    state.reset_branch_onto_op(&root, "feat", "origin/feat");
+    state.drain_events();
+
+    assert_eq!(
+        git_stdout(&work, &["symbolic-ref", "--short", "HEAD"]),
+        "feat",
+        "HEAD must still be on the branch that was just moved"
+    );
+    assert_eq!(
+        git_stdout(&work, &["rev-parse", "HEAD"]),
+        start,
+        "moving the current branch must take HEAD with it"
+    );
+    assert_eq!(
+        git_stdout(&work, &["rev-parse", "feat"]),
+        start,
+        "an existing branch is moved onto the start point, not left behind"
+    );
+    assert!(
+        !work.join("later.txt").exists(),
+        "the checkout must update the worktree, not only the ref"
+    );
+}
+
+#[test]
+fn resetting_a_missing_branch_creates_and_checks_it_out() {
+    let (_tmp, work) = repo_with_remote_branch();
+    let start = git_stdout(&work, &["rev-parse", "origin/feat"]);
+
+    let mut state = AppState::for_roots(work.parent().unwrap(), std::slice::from_ref(&work));
+    let root = state.multi.roots[0].id.clone();
+
+    state.reset_branch_onto_op(&root, "feature-x", "origin/feat");
+    state.drain_events();
+
+    assert_eq!(
+        git_stdout(&work, &["symbolic-ref", "--short", "HEAD"]),
+        "feature-x",
+        "the new branch is the one checked out"
+    );
+    assert_eq!(
+        git_stdout(&work, &["rev-parse", "feature-x"]),
+        start,
+        "the new branch is created at the start point"
+    );
+}
+
 fn git_stdout(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
         .args(args)

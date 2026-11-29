@@ -1001,6 +1001,33 @@ impl GitExecutor for Git2Executor {
         Ok(())
     }
 
+    fn branch_reset_onto(&self, root: &Path, name: &str, start_point: &str) -> TgResult<()> {
+        let repo = self.open(root)?;
+        let commit = repo
+            .revparse_single(start_point)
+            .map_err(err)?
+            .peel_to_commit()
+            .map_err(err)?;
+        // `repo.branch(..., force = true)` refuses to move the current branch,
+        // which is the case this verb exists for; the reference it wraps does
+        // not, so the ref is updated directly and HEAD follows it.
+        //
+        // The worktree is checked out first: once the ref has moved, HEAD
+        // resolves to the target commit and checkout_tree sees an empty diff
+        // against its baseline, leaving the old worktree in place.
+        let refname = format!("refs/heads/{name}");
+        repo.checkout_tree(commit.as_object(), None).map_err(err)?;
+        repo.reference(
+            &refname,
+            commit.id(),
+            true,
+            &format!("branch: reset onto {start_point}"),
+        )
+        .map_err(err)?;
+        repo.set_head(&refname).map_err(err)?;
+        Ok(())
+    }
+
     fn branch_checkout(&self, root: &Path, name: &str) -> TgResult<()> {
         let repo = self.open(root)?;
         match repo.find_branch(name, BranchType::Local) {

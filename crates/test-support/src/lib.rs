@@ -662,6 +662,10 @@ impl GitExecutor for RecordingExecutor {
         self.inner.branch_create(root, name, checkout, start_point)
     }
 
+    fn branch_reset_onto(&self, root: &Path, name: &str, start_point: &str) -> TgResult<()> {
+        self.inner.branch_reset_onto(root, name, start_point)
+    }
+
     fn branch_checkout(&self, root: &Path, name: &str) -> TgResult<()> {
         self.inner.branch_checkout(root, name)
     }

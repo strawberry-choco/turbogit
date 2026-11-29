@@ -3380,6 +3380,17 @@ impl AppState {
         ));
     }
 
+    pub fn reset_branch_onto_op(&mut self, root: &RootId, name: &str, start_point: &str) {
+        let path = root.clone();
+        let nm = name.to_string();
+        let start = start_point.to_string();
+        self.dispatch(Operation::custom(
+            format!("Reset {nm} onto {start}"),
+            Affected::Root(root.clone()),
+            move |v| v.branch_reset_onto(path.as_path(), &nm, &start),
+        ));
+    }
+
     pub fn checkout_branch_op(&mut self, root: &RootId, kind: BranchKind, name: &str) {
         let affected = Affected::Root(root.clone());
         let nm = name.to_string();

@@ -44,6 +44,11 @@ pub enum Call {
         remote: String,
         name: Option<String>,
     },
+    BranchResetOnto {
+        root: PathBuf,
+        name: String,
+        start_point: String,
+    },
 }
 
 pub struct FakeExecutor {
@@ -518,6 +523,18 @@ impl GitExecutor for FakeExecutor {
         _checkout: bool,
         _start_point: Option<&str>,
     ) -> TgResult<()> {
+        Ok(())
+    }
+
+    fn branch_reset_onto(&self, root: &Path, name: &str, start_point: &str) -> TgResult<()> {
+        self.calls
+            .lock()
+            .expect("calls mutex")
+            .push(Call::BranchResetOnto {
+                root: root.to_path_buf(),
+                name: name.to_string(),
+                start_point: start_point.to_string(),
+            });
         Ok(())
     }
 

@@ -290,6 +290,12 @@ pub trait GitExecutor: Send + Sync {
         start_point: Option<&str>,
     ) -> TgResult<()>;
 
+    /// Create `name` at `start_point`, or move it there if it already exists,
+    /// then check it out — one mutation (`checkout -B <name> <start_point>`).
+    /// The existing branch may be the current one, which `branch -f` refuses
+    /// to move and which a delete-then-create pair would briefly leave absent.
+    fn branch_reset_onto(&self, root: &Path, name: &str, start_point: &str) -> TgResult<()>;
+
     fn branch_checkout(&self, root: &Path, name: &str) -> TgResult<()>;
 
     fn branch_delete(&self, root: &Path, name: &str, force: bool) -> TgResult<()>;
