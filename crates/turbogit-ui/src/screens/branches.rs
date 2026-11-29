@@ -1945,7 +1945,11 @@ fn activate_row(state: &mut AppState, row: &RowInfo) {
     let Some(branch) = state
         .multi
         .by_id(root)
-        .and_then(|r| r.branches.iter().find(|b| b.name == branch.name))
+        .and_then(|r| {
+            r.branches
+                .iter()
+                .find(|b| b.name == branch.name && b.kind == branch.kind)
+        })
         .cloned()
     else {
         return;
@@ -1979,10 +1983,28 @@ pub fn checkout_branch(state: &mut AppState, root: &RootId, branch: &Branch) {
             target: branch.name.clone(),
             kind: branch.kind,
             detach: false,
+            remote: branch.remote.clone(),
         });
         return;
     }
-    state.checkout_branch_op(root, branch.kind, &branch.name);
+    let held_locally = branch.kind == BranchKind::Remote
+        && state.multi.by_id(root).is_some_and(|r| {
+            r.branches
+                .iter()
+                .any(|b| b.kind == BranchKind::Local && b.name == branch.name && b.exists)
+        });
+    if held_locally {
+        state.ui.confirm = Some(PendingConfirm::CheckoutRemoteOntoLocal {
+            root: root.clone(),
+            name: branch.name.clone(),
+            remote: branch
+                .remote
+                .clone()
+                .unwrap_or_else(|| "origin".to_string()),
+        });
+        return;
+    }
+    state.checkout_branch_op(root, branch.kind, &branch.name, branch.remote.as_deref());
 }
 
 /// The branch menu's twelve verbs in the designed order.

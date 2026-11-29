@@ -488,10 +488,21 @@ pub enum PendingConfirm {
         target: String,
         kind: turbogit_domain::model::BranchKind,
         detach: bool,
+        /// The remote a remote row came from, so the answer checks out the
+        /// row that was pressed rather than the `origin` default.
+        remote: Option<String>,
     },
     CheckoutInWorktree {
         branch: String,
         worktree: std::path::PathBuf,
+    },
+    /// A remote row whose name a local branch already holds. The only two
+    /// answers are Cancel and Force, and Force discards the local branch's
+    /// own commits, so the prompt says so.
+    CheckoutRemoteOntoLocal {
+        root: RootId,
+        name: String,
+        remote: String,
     },
     GetFileFromBranch {
         root: RootId,
@@ -3391,7 +3402,13 @@ impl AppState {
         ));
     }
 
-    pub fn checkout_branch_op(&mut self, root: &RootId, kind: BranchKind, name: &str) {
+    pub fn checkout_branch_op(
+        &mut self,
+        root: &RootId,
+        kind: BranchKind,
+        name: &str,
+        remote: Option<&str>,
+    ) {
         let affected = Affected::Root(root.clone());
         let nm = name.to_string();
         match kind {
@@ -3404,12 +3421,13 @@ impl AppState {
                 ));
             }
             BranchKind::Remote => {
+                let remote = remote.unwrap_or("origin").to_string();
                 let path = root.clone();
                 self.dispatch(Operation::custom(
                     format!("Checkout {nm} (new local)"),
                     affected,
                     move |v| {
-                        let start = format!("origin/{nm}");
+                        let start = format!("{remote}/{nm}");
                         v.branch_create(path.as_path(), &nm, true, Some(&start))?;
                         v.set_branch_upstream(path.as_path(), &nm, &start)
                     },
@@ -3418,7 +3436,13 @@ impl AppState {
         }
     }
 
-    pub fn checkout_branch_set_aside(&mut self, root: &RootId, kind: BranchKind, name: &str) {
+    pub fn checkout_branch_set_aside(
+        &mut self,
+        root: &RootId,
+        kind: BranchKind,
+        name: &str,
+        remote: Option<&str>,
+    ) {
         let affected = Affected::Root(root.clone());
         let nm = name.to_string();
         match kind {
@@ -3434,12 +3458,13 @@ impl AppState {
                 ));
             }
             BranchKind::Remote => {
+                let remote = remote.unwrap_or("origin").to_string();
                 let path = root.clone();
                 self.dispatch(Operation::custom(
                     format!("Set aside changes · Checkout {nm} (new local)"),
                     affected,
                     move |v| {
-                        let start = format!("origin/{nm}");
+                        let start = format!("{remote}/{nm}");
                         v.stash_push(path.as_path(), "set aside before checkout", false)?;
                         v.branch_create(path.as_path(), &nm, true, Some(&start))?;
                         v.set_branch_upstream(path.as_path(), &nm, &start)

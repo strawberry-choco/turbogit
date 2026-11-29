@@ -2699,6 +2699,7 @@ fn apply_commit_action(state: &mut AppState, root: RootId, cid: String, action: 
                     target: cid.clone(),
                     kind: turbogit_domain::model::BranchKind::Local,
                     detach: true,
+                    remote: None,
                 });
             } else {
                 state.checkout_detached_op(&root, &cid);

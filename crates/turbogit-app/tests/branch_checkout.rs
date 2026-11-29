@@ -44,7 +44,7 @@ fn checking_out_a_remote_branch_tracks_it() {
     let mut state = AppState::for_roots(work.parent().unwrap(), std::slice::from_ref(&work));
     let root = state.multi.roots[0].id.clone();
 
-    state.checkout_branch_op(&root, BranchKind::Remote, "feat");
+    state.checkout_branch_op(&root, BranchKind::Remote, "feat", Some("origin"));
     state.drain_events();
 
     let feat = state

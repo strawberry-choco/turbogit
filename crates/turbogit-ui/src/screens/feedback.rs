@@ -222,7 +222,7 @@ fn present_dialog(handle: AppHandle, name: String, prompt: Prompt) -> impl IntoE
         let button_handle = rows_handle.clone();
         let action = button.action;
         let variant = match action {
-            ConfirmAction::Confirm => ButtonVariant::Primary,
+            ConfirmAction::Confirm | ConfirmAction::ForceCheckout => ButtonVariant::Primary,
             ConfirmAction::Close => ButtonVariant::Ghost,
             _ => ButtonVariant::Secondary,
         };
@@ -257,6 +257,7 @@ fn confirm_slug(confirm: &PendingConfirm) -> &'static str {
         PendingConfirm::DeleteRemoteBranch { .. } => "delete-remote-branch",
         PendingConfirm::CheckoutDirty { .. } => "checkout-dirty",
         PendingConfirm::CheckoutInWorktree { .. } => "checkout-in-worktree",
+        PendingConfirm::CheckoutRemoteOntoLocal { .. } => "checkout-remote-onto-local",
         PendingConfirm::RemoveWorktree { .. } => "remove-worktree",
         PendingConfirm::DeinitSubmodule { .. } => "deinit-submodule",
         PendingConfirm::InitHere => "init-here",

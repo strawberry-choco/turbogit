@@ -11,6 +11,7 @@ const DISCARD_PATHS_NAMED: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfirmAction {
     Confirm,
+    ForceCheckout,
     ShelveFirst,
     BringAlong,
     SetAside,
@@ -144,6 +145,22 @@ pub fn prompt(state: &AppState, c: &PendingConfirm) -> Prompt {
                 Button::new("Bring along", ConfirmAction::BringAlong),
                 Button::new("Set aside", ConfirmAction::SetAside),
                 Button::new("Cancel", ConfirmAction::Close),
+            ],
+        },
+        PendingConfirm::CheckoutRemoteOntoLocal { name, remote, .. } => Prompt {
+            rows: vec![
+                Row::strip(vec![format!(
+                    "A local branch named '{name}' already exists."
+                )]),
+                Row::strip(vec![format!(
+                    "Force checkout moves it onto '{remote}/{name}' and switches to it, \
+                     discarding commits that exist only on the local branch."
+                )]),
+            ],
+            disclosure: None,
+            buttons: vec![
+                Button::new("Force checkout", ConfirmAction::ForceCheckout),
+                Button::cancel(),
             ],
         },
         PendingConfirm::CheckoutInWorktree { branch, worktree } => Prompt {
@@ -281,13 +298,14 @@ pub fn apply(state: &mut AppState, c: &PendingConfirm, action: ConfirmAction) {
             target,
             kind,
             detach,
+            remote,
         } => match action {
             ConfirmAction::BringAlong => {
                 state.ui.confirm = None;
                 if *detach {
                     state.checkout_detached_op(root, target);
                 } else {
-                    state.checkout_branch_op(root, *kind, target);
+                    state.checkout_branch_op(root, *kind, target, remote.as_deref());
                 }
             }
             ConfirmAction::SetAside => {
@@ -295,7 +313,17 @@ pub fn apply(state: &mut AppState, c: &PendingConfirm, action: ConfirmAction) {
                 if *detach {
                     state.checkout_detached_set_aside(root, target);
                 } else {
-                    state.checkout_branch_set_aside(root, *kind, target);
+                    state.checkout_branch_set_aside(root, *kind, target, remote.as_deref());
+                }
+            }
+            ConfirmAction::Close => state.ui.confirm = None,
+            _ => {}
+        },
+        PendingConfirm::CheckoutRemoteOntoLocal { .. } => match action {
+            ConfirmAction::ForceCheckout => {
+                if let Some(live) = state.ui.confirm.clone() {
+                    run(state, live);
+                    state.ui.confirm = None;
                 }
             }
             ConfirmAction::Close => state.ui.confirm = None,
@@ -354,12 +382,16 @@ pub fn run(state: &mut AppState, c: PendingConfirm) {
             target,
             kind,
             detach,
+            remote,
         } => {
             if detach {
                 state.checkout_detached_op(&root, &target);
             } else {
-                state.checkout_branch_op(&root, kind, &target);
+                state.checkout_branch_op(&root, kind, &target, remote.as_deref());
             }
+        }
+        PendingConfirm::CheckoutRemoteOntoLocal { root, name, remote } => {
+            state.reset_branch_onto_op(&root, &name, &format!("{remote}/{name}"));
         }
         PendingConfirm::CheckoutInWorktree { .. } => {}
         PendingConfirm::InitHere => state.init_repo(),

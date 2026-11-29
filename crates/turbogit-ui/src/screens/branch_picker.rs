@@ -338,8 +338,8 @@ pub fn choose(state: &mut AppState, entry: &Entry) {
                 checkout_branch(state, &root_id, &branch);
             }
         }
-        Entry::Remote { name, .. } => {
-            state.checkout_branch_op(&root_id, BranchKind::Remote, name);
+        Entry::Remote { name, remote } => {
+            state.checkout_branch_op(&root_id, BranchKind::Remote, name, Some(remote.as_str()));
         }
     }
 }

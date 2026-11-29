@@ -141,6 +141,7 @@ fn checkout_dirty(root: turbogit_domain::model::RootId) -> PendingConfirm {
         target: "work".to_string(),
         kind: BranchKind::Local,
         detach: false,
+        remote: None,
     }
 }
 
