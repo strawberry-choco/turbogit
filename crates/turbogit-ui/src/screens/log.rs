@@ -5,6 +5,7 @@
 //! hover, and the open context menu key by root and commit, never by row
 //! index.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -1699,14 +1700,15 @@ fn branches_pane(handle: AppHandle) -> impl IntoElement {
 
 /// The tree the branches pane paints: one entry per root, its local
 /// branches, remotes, and tags under group bands, filtered by the search.
-/// A branch row's press names that root's branch: the name goes into the
-/// scope and the selection narrows to that root.
+/// Each painted branch row records the root and ref it names under its id,
+/// so a press takes that pair rather than decoding the id.
 fn branch_tree(handle: AppHandle, filter_signal: Signal<String>) -> impl IntoElement {
     let t = theme();
     let filter = filter_signal.get().trim().to_lowercase();
-    let (items, expansions) = handle.peek(|s| {
+    let (items, expansions, rows) = handle.peek(|s| {
         let tags = s.caches.tags_by_root().clone();
         let mut expansions: Vec<SharedString> = Vec::new();
+        let mut rows: HashMap<String, (RootId, String)> = HashMap::new();
         let items = s
             .multi
             .roots
@@ -1729,10 +1731,9 @@ fn branch_tree(handle: AppHandle, filter_signal: Signal<String>) -> impl IntoEle
                         "Local branches".to_string(),
                     );
                     for name in local {
-                        group = group.child(TreeEntryProps::new(
-                            format!("{}:branch:{name}", root.id.name()),
-                            name,
-                        ));
+                        let id = format!("{}:branch:{name}", root.id.name());
+                        rows.insert(id.clone(), (root.id.clone(), name.clone()));
+                        group = group.child(TreeEntryProps::new(id, name));
                     }
                     root_entry = root_entry.child(group);
                 }
@@ -1752,10 +1753,9 @@ fn branch_tree(handle: AppHandle, filter_signal: Signal<String>) -> impl IntoEle
                         "Remote branches".to_string(),
                     );
                     for name in remote {
-                        group = group.child(TreeEntryProps::new(
-                            format!("{}:branch:{name}", root.id.name()),
-                            name,
-                        ));
+                        let id = format!("{}:branch:{name}", root.id.name());
+                        rows.insert(id.clone(), (root.id.clone(), name.clone()));
+                        group = group.child(TreeEntryProps::new(id, name));
                     }
                     root_entry = root_entry.child(group);
                 }
@@ -1773,17 +1773,16 @@ fn branch_tree(handle: AppHandle, filter_signal: Signal<String>) -> impl IntoEle
                         "Tag refs".to_string(),
                     );
                     for name in tags {
-                        group = group.child(TreeEntryProps::new(
-                            format!("{}:branch:{name}", root.id.name()),
-                            name,
-                        ));
+                        let id = format!("{}:branch:{name}", root.id.name());
+                        rows.insert(id.clone(), (root.id.clone(), name.clone()));
+                        group = group.child(TreeEntryProps::new(id, name));
                     }
                     root_entry = root_entry.child(group);
                 }
                 root_entry
             })
             .collect::<Vec<_>>();
-        (items, expansions)
+        (items, expansions, rows)
     });
     let mut props = TreeProps::new(items).accessibility_label("Branches");
     for id in expansions {
@@ -1791,7 +1790,11 @@ fn branch_tree(handle: AppHandle, filter_signal: Signal<String>) -> impl IntoEle
     }
     let select_handle = handle.clone();
     props = props.on_select(move |id| {
-        select_handle.update(|s| select_branch_row(s, id));
+        let Some((root, name)) = rows.get(id) else {
+            return;
+        };
+        let (root, name) = (root.clone(), name.clone());
+        select_handle.update(move |s| select_branch_row(s, &root, &name));
     });
     // The GUI tree paints the app's row; this is where the depth indent,
     // the branch mark, and the group label's quieter ink come from.
@@ -1831,18 +1834,12 @@ fn branch_tree(handle: AppHandle, filter_signal: Signal<String>) -> impl IntoEle
 /// Selects a branch row: the name becomes the ref scope and the read set
 /// narrows to that repository, the egui `apply_log_tree_event`. Group and
 /// repository rows are not branches and do nothing.
-fn select_branch_row(state: &mut AppState, id: &str) {
-    let Some((root, name)) = state.multi.roots.iter().find_map(|root| {
-        id.strip_prefix(&format!("{}:branch:", root.id.name()))
-            .map(|name| (root.id.clone(), name))
-    }) else {
-        return;
-    };
-    if name.is_empty() {
+fn select_branch_row(state: &mut AppState, root: &RootId, name: &str) {
+    if state.multi.by_id(root).is_none() {
         return;
     }
     state.ui.log_ref_scope = Some(name.to_string());
-    state.ui.log_roots = turbogit_app::log_filters::RootFilter::Only(vec![root]);
+    state.ui.log_roots = turbogit_app::log_filters::RootFilter::Only(vec![root.clone()]);
     state.ui.selected_commit = None;
     state.ui.log_selected_file = None;
 }
