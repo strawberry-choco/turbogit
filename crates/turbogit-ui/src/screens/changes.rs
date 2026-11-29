@@ -150,6 +150,7 @@ impl StageState {
 #[derive(Clone, Debug, PartialEq)]
 enum RowData {
     Group {
+        root: RootId,
         root_name: String,
         branch: String,
         count: usize,
@@ -240,6 +241,7 @@ fn rows_of(state: &AppState) -> Vec<RowData> {
         let expanded = state.ui.changes_expanded.contains(&root.id);
         let count = files.len() + conflicts.len();
         rows.push(RowData::Group {
+            root: root.id.clone(),
             root_name: root.id.name(),
             branch: root
                 .current_branch
@@ -558,6 +560,7 @@ fn list_row_at(handle: AppHandle, window: Signal<ChangesWindow>, at: Position) -
     let row_data = window.with(|rows| rows.get(at.index()).cloned());
     match row_data {
         Some(RowData::Group {
+            root,
             root_name,
             branch,
             count,
@@ -565,26 +568,20 @@ fn list_row_at(handle: AppHandle, window: Signal<ChangesWindow>, at: Position) -
         }) => {
             let press_handle = handle.clone();
             let press_window = window;
-            let name = root_name.clone();
             row(RowProps::new()
                 .state(RowState::Default)
                 .test_id(&test_ids::changes(format!("group:{root_name}")))
                 .accessibility_label(format!("Toggle {root_name}"))
                 .on_press(move || {
-                    let name = name.clone();
+                    let root = root.clone();
                     press_handle.update(move |s| {
-                        let id = s
-                            .multi
-                            .roots
-                            .iter()
-                            .map(|r| r.id.clone())
-                            .find(|id| id.name() == name);
-                        if let Some(id) = id {
-                            if s.ui.changes_expanded.contains(&id) {
-                                s.ui.changes_expanded.remove(&id);
-                            } else {
-                                s.ui.changes_expanded.insert(id);
-                            }
+                        if s.multi.by_id(&root).is_none() {
+                            return;
+                        }
+                        if s.ui.changes_expanded.contains(&root) {
+                            s.ui.changes_expanded.remove(&root);
+                        } else {
+                            s.ui.changes_expanded.insert(root);
                         }
                     });
                     let rows = press_handle.read(rows_of);
@@ -1058,6 +1055,7 @@ mod tests {
 
     fn group(expanded: bool) -> Vec<RowData> {
         vec![RowData::Group {
+            root: RootId(Path::new("/ws/alpha").into()),
             root_name: "alpha".to_owned(),
             branch: "main".to_owned(),
             count: 1,
