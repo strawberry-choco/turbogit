@@ -1615,12 +1615,16 @@ fn branch_tree(handle: AppHandle, model: Signal<Arc<TreeModel>>) -> impl IntoEle
             expand_handle.update(move |s| reconcile_expansion(s, &next));
         })
         .on_select(move |id: &str| {
-            let id = id.to_string();
-            select_handle.update(move |s| select_row(s, &id));
+            let Some(row) = model.with_untracked(|m| m.info.get(id).cloned()) else {
+                return;
+            };
+            select_handle.update(move |s| select_row(s, &row));
         })
         .on_action(move |id: &str| {
-            let id = id.to_string();
-            action_handle.update(move |s| activate_row(s, &id));
+            let Some(row) = model.with_untracked(|m| m.info.get(id).cloned()) else {
+                return;
+            };
+            action_handle.update(move |s| activate_row(s, &row));
         })
         .render_item(move |entry: &nsh_base::TreeEntry| {
             let info = rows.with(|model| model.info.get(entry.id.as_str()).cloned());
@@ -1733,14 +1737,22 @@ fn paint_row(handle: AppHandle, entry: &nsh_base::TreeEntry, info: Option<RowInf
             expanded,
         }) => {
             let fold_handle = handle;
-            let fold_key = entry.id.to_string();
+            let fold_row = RowInfo::Repo {
+                root: root.clone(),
+                name: name.clone(),
+                current: current.clone(),
+                summary: summary.clone(),
+                count,
+                expanded,
+            };
+            let test = test_ids::branch_band(&root.name(), "repo");
             let mut props = RowProps::new()
                 .state(RowState::Default)
-                .test_id(&test_ids::branch_band(&root.name(), "repo"))
+                .test_id(&test)
                 .accessibility_label(name.clone())
                 .on_press(move || {
-                    let key = fold_key.clone();
-                    fold_handle.update(move |s| toggle_expansion(s, &key));
+                    let row = fold_row.clone();
+                    fold_handle.update(move |s| toggle_expansion(s, &row));
                 })
                 .child(
                     text(format!("{} {name}", if expanded { "▾" } else { "▸" }))
@@ -1771,9 +1783,9 @@ fn paint_row(handle: AppHandle, entry: &nsh_base::TreeEntry, info: Option<RowInf
         }
         Some(RowInfo::LocalGroup { count, open }) => band_row(
             handle,
-            &entry.id,
+            RowInfo::LocalGroup { count, open },
             format!("{} LOCAL ({count})", if open { "▾" } else { "▸" }),
-            "local",
+            test_ids::branches("band-local"),
         ),
         Some(RowInfo::RemoteHeader { root, rollup, open }) => {
             let label = if rollup.is_empty() {
@@ -1781,25 +1793,39 @@ fn paint_row(handle: AppHandle, entry: &nsh_base::TreeEntry, info: Option<RowInf
             } else {
                 format!("{} REMOTE · {rollup}", if open { "▾" } else { "▸" })
             };
-            band_row_at(handle, &entry.id, label, &root, "remote")
+            let test = test_ids::branch_band(&root.name(), "remote");
+            band_row(
+                handle,
+                RowInfo::RemoteHeader { root, rollup, open },
+                label,
+                test,
+            )
         }
         Some(RowInfo::RemoteGroup {
             root,
             remote,
             count,
             open,
-        }) => band_row_at(
-            handle,
-            &entry.id,
-            format!("{} {remote} ({count})", if open { "▾" } else { "▸" }),
-            &root,
-            &format!("remote-{remote}"),
-        ),
+        }) => {
+            let label = format!("{} {remote} ({count})", if open { "▾" } else { "▸" });
+            let test = test_ids::branch_band(&root.name(), &format!("remote-{remote}"));
+            band_row(
+                handle,
+                RowInfo::RemoteGroup {
+                    root,
+                    remote,
+                    count,
+                    open,
+                },
+                label,
+                test,
+            )
+        }
         Some(RowInfo::TagsGroup { count, open }) => band_row(
             handle,
-            &entry.id,
+            RowInfo::TagsGroup { count, open },
             format!("{} TAGS ({count})", if open { "▾" } else { "▸" }),
-            "tags",
+            test_ids::branches("band-tags"),
         ),
         Some(RowInfo::Dir { label, count }) => {
             let t = theme();
@@ -1847,39 +1873,16 @@ fn paint_row(handle: AppHandle, entry: &nsh_base::TreeEntry, info: Option<RowInf
     }
 }
 
-fn band_row(handle: AppHandle, id: &str, label: String, key: &str) -> AnyElement {
+fn band_row(handle: AppHandle, info: RowInfo, label: String, test: String) -> AnyElement {
     let t = theme();
     let fold_handle = handle;
-    let fold_key = id.to_string();
-    let test = test_ids::branches(format!("band-{key}"));
     row(RowProps::new()
         .state(RowState::Default)
         .test_id(&test)
         .accessibility_label(label.clone())
         .on_press(move || {
-            let key = fold_key.clone();
-            fold_handle.update(move |s| toggle_expansion(s, &key));
-        })
-        .child(
-            text(label)
-                .text_size(px(data::TYPE_CONTROL))
-                .text_color(t.muted_foreground),
-        ))
-    .into_element()
-}
-
-fn band_row_at(handle: AppHandle, id: &str, label: String, root: &RootId, key: &str) -> AnyElement {
-    let t = theme();
-    let fold_handle = handle;
-    let fold_key = id.to_string();
-    let test = test_ids::branch_band(&root.name(), key);
-    row(RowProps::new()
-        .state(RowState::Default)
-        .test_id(&test)
-        .accessibility_label(label.clone())
-        .on_press(move || {
-            let key = fold_key.clone();
-            fold_handle.update(move |s| toggle_expansion(s, &key));
+            let info = info.clone();
+            fold_handle.update(move |s| toggle_expansion(s, &info));
         })
         .child(
             text(label)
@@ -1895,97 +1898,77 @@ fn reconcile_expansion(state: &mut AppState, next: &[String]) {
     let held = build_tree_model(state);
     let before: HashSet<String> = held.expanded.iter().map(|id| id.to_string()).collect();
     let after: HashSet<String> = next.iter().cloned().collect();
-    let changed: Vec<String> = before.symmetric_difference(&after).cloned().collect();
-    for id in changed {
-        toggle_expansion(state, &id);
-    }
-}
-
-/// Toggles the fold the id names: a repository, the local group, a remote
-/// rollup or remote group, or the tags group.
-fn toggle_expansion(state: &mut AppState, id: &str) {
-    if let Some(rest) = id.strip_prefix("repo:") {
-        if let Some(root) = root_of_id(state, rest)
-            && !state.ui.branches_tree.collapsed_repos.remove(&root)
-        {
-            state.ui.branches_tree.collapsed_repos.insert(root);
-        }
-        return;
-    }
-    if id.contains(":group:local") {
-        state.ui.branches_tree.groups.local = !state.ui.branches_tree.groups.local;
-        state.save_durable_ui();
-        return;
-    }
-    if id.contains(":group:tags") {
-        state.ui.branches_tree.groups.tags = !state.ui.branches_tree.groups.tags;
-        state.save_durable_ui();
-        return;
-    }
-    if id.contains(":group:remote") {
-        if let Some(root) = id
-            .split_once(":group:remote")
-            .and_then(|(name, _)| root_of_id(state, name))
-            && !state.ui.branches_tree.remotes_revealed.remove(&root)
-        {
-            state.ui.branches_tree.remotes_revealed.insert(root);
-        }
-        return;
-    }
-    if let Some((name, remote)) = id.split_once(":remote:")
-        && let Some(root) = root_of_id(state, name)
-    {
-        let key = (root, remote.to_string());
-        if !state.ui.branches_tree.collapsed_remotes.remove(&key) {
-            state.ui.branches_tree.collapsed_remotes.insert(key);
+    for id in before.symmetric_difference(&after) {
+        if let Some(row) = held.info.get(id) {
+            toggle_expansion(state, row);
         }
     }
 }
 
-fn root_of_id(state: &AppState, name: &str) -> Option<RootId> {
-    state
-        .multi
-        .roots
-        .iter()
-        .find(|root| root.id.name() == name)
-        .map(|root| root.id.clone())
+/// Toggles the fold the row names: a repository, the local group, a remote
+/// rollup or remote group, or the tags group. A directory, tag or branch row
+/// has no fold.
+fn toggle_expansion(state: &mut AppState, row: &RowInfo) {
+    match row {
+        RowInfo::Repo { root, .. } if state.multi.by_id(root).is_some() => {
+            if !state.ui.branches_tree.collapsed_repos.remove(root) {
+                state.ui.branches_tree.collapsed_repos.insert(root.clone());
+            }
+        }
+        RowInfo::LocalGroup { .. } => {
+            state.ui.branches_tree.groups.local = !state.ui.branches_tree.groups.local;
+            state.save_durable_ui();
+        }
+        RowInfo::TagsGroup { .. } => {
+            state.ui.branches_tree.groups.tags = !state.ui.branches_tree.groups.tags;
+            state.save_durable_ui();
+        }
+        RowInfo::RemoteHeader { root, .. } if state.multi.by_id(root).is_some() => {
+            if !state.ui.branches_tree.remotes_revealed.remove(root) {
+                state.ui.branches_tree.remotes_revealed.insert(root.clone());
+            }
+        }
+        RowInfo::RemoteGroup { root, remote, .. } if state.multi.by_id(root).is_some() => {
+            let key = (root.clone(), remote.clone());
+            if !state.ui.branches_tree.collapsed_remotes.remove(&key) {
+                state.ui.branches_tree.collapsed_remotes.insert(key);
+            }
+        }
+        _ => {}
+    }
 }
 
-/// Selects the row: a leaf writes its root and name; bands clear the
-/// selection.
-fn select_row(state: &mut AppState, id: &str) {
-    let Some((root_name, rest)) = id.split_once(":branch:") else {
+/// Selects the row: a leaf writes its root and branch; any other row clears
+/// the selection.
+fn select_row(state: &mut AppState, row: &RowInfo) {
+    let RowInfo::Leaf { root, branch, .. } = row else {
         state.ui.branches_tree.selected = None;
         state.ui.branches_tree.selected_root = None;
         return;
     };
-    let name = rest.split_once(':').map_or(rest, |(_, name)| name);
-    if let Some(root) = root_of_id(state, root_name) {
-        state.ui.branches_tree.selected = Some(name.to_string());
-        state.ui.branches_tree.selected_root = Some(root);
-        state.ui.branches_tree.context_menu = None;
+    if state.multi.by_id(root).is_none() {
+        return;
     }
+    state.ui.branches_tree.selected = Some(branch.name.clone());
+    state.ui.branches_tree.selected_root = Some(root.clone());
+    state.ui.branches_tree.context_menu = None;
 }
 
 /// Activates the row: a leaf checks out; a band toggles.
-fn activate_row(state: &mut AppState, id: &str) {
-    let Some((root_name, rest)) = id.split_once(":branch:") else {
-        toggle_expansion(state, id);
-        return;
-    };
-    let name = rest.split_once(':').map_or(rest, |(_, name)| name);
-    let Some(root) = root_of_id(state, root_name) else {
+fn activate_row(state: &mut AppState, row: &RowInfo) {
+    let RowInfo::Leaf { root, branch, .. } = row else {
+        toggle_expansion(state, row);
         return;
     };
     let Some(branch) = state
         .multi
-        .by_id(&root)
-        .and_then(|r| r.branches.iter().find(|b| b.name == name))
+        .by_id(root)
+        .and_then(|r| r.branches.iter().find(|b| b.name == branch.name))
         .cloned()
     else {
         return;
     };
-    checkout_branch(state, &root, &branch);
+    checkout_branch(state, root, &branch);
 }
 
 /// The check-out verb with its two preflights: a branch held by another
