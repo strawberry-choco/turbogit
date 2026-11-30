@@ -4,7 +4,9 @@ use turbogit_services::shelve_stash::stash_ref;
 
 use crate::operation::Operation;
 use crate::root_caches::Affected;
-use crate::state::{AppState, BranchDeletePending, PendingConfirm, short_sha};
+use crate::state::{
+    AppState, BranchDeletePending, CheckoutMode, CheckoutTarget, PendingConfirm, short_sha,
+};
 
 const DISCARD_PATHS_NAMED: usize = 8;
 
@@ -305,7 +307,15 @@ pub fn apply(state: &mut AppState, c: &PendingConfirm, action: ConfirmAction) {
                 if *detach {
                     state.checkout_detached_op(root, target);
                 } else {
-                    state.checkout_branch_op(root, *kind, target, remote.as_deref());
+                    state.checkout_branch(
+                        CheckoutTarget {
+                            root: root.clone(),
+                            kind: *kind,
+                            remote: remote.clone(),
+                            name: target.clone(),
+                        },
+                        CheckoutMode::Direct,
+                    );
                 }
             }
             ConfirmAction::SetAside => {
@@ -313,7 +323,15 @@ pub fn apply(state: &mut AppState, c: &PendingConfirm, action: ConfirmAction) {
                 if *detach {
                     state.checkout_detached_set_aside(root, target);
                 } else {
-                    state.checkout_branch_set_aside(root, *kind, target, remote.as_deref());
+                    state.checkout_branch(
+                        CheckoutTarget {
+                            root: root.clone(),
+                            kind: *kind,
+                            remote: remote.clone(),
+                            name: target.clone(),
+                        },
+                        CheckoutMode::SetAsideFirst,
+                    );
                 }
             }
             ConfirmAction::Close => state.ui.confirm = None,
@@ -387,7 +405,15 @@ pub fn run(state: &mut AppState, c: PendingConfirm) {
             if detach {
                 state.checkout_detached_op(&root, &target);
             } else {
-                state.checkout_branch_op(&root, kind, &target, remote.as_deref());
+                state.checkout_branch(
+                    CheckoutTarget {
+                        root,
+                        kind,
+                        remote,
+                        name: target,
+                    },
+                    CheckoutMode::Direct,
+                );
             }
         }
         PendingConfirm::CheckoutRemoteOntoLocal { root, name, remote } => {

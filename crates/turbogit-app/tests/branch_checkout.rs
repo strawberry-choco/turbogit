@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use test_support::git_seed::{GitEnv, git_with_env};
-use turbogit_app::state::AppState;
+use turbogit_app::state::{AppState, CheckoutMode, CheckoutTarget};
 use turbogit_domain::model::BranchKind;
 
 fn repo_with_remote_branch() -> (tempfile::TempDir, PathBuf) {
@@ -44,7 +44,15 @@ fn checking_out_a_remote_branch_tracks_it() {
     let mut state = AppState::for_roots(work.parent().unwrap(), std::slice::from_ref(&work));
     let root = state.multi.roots[0].id.clone();
 
-    state.checkout_branch_op(&root, BranchKind::Remote, "feat", Some("origin"));
+    state.checkout_branch(
+        CheckoutTarget {
+            root: root.clone(),
+            kind: BranchKind::Remote,
+            remote: Some("origin".to_string()),
+            name: "feat".to_string(),
+        },
+        CheckoutMode::Direct,
+    );
     state.drain_events();
 
     let feat = state
@@ -65,6 +73,57 @@ fn checking_out_a_remote_branch_tracks_it() {
         git_stdout(&work, &["rev-parse", "--abbrev-ref", "HEAD"]),
         "feat",
         "the checkout is what moved HEAD"
+    );
+}
+
+#[test]
+fn setting_changes_aside_first_still_tracks_the_remote_branch() {
+    let (_tmp, work) = repo_with_remote_branch();
+    std::fs::write(work.join("README.md"), "dirty\n").unwrap();
+    let mut state = AppState::for_roots(work.parent().unwrap(), std::slice::from_ref(&work));
+    let root = state.multi.roots[0].id.clone();
+
+    state.checkout_branch(
+        CheckoutTarget {
+            root: root.clone(),
+            kind: BranchKind::Remote,
+            remote: Some("origin".to_string()),
+            name: "feat".to_string(),
+        },
+        CheckoutMode::SetAsideFirst,
+    );
+    state.drain_events();
+
+    let feat = state
+        .multi
+        .by_id(&root)
+        .and_then(|r| {
+            r.branches
+                .iter()
+                .find(|b| b.name == "feat" && b.kind == BranchKind::Local)
+        })
+        .expect("the checkout created a local `feat`");
+    assert_eq!(
+        feat.tracking,
+        turbogit_domain::model::Upstream::from_git_ref("origin/feat"),
+        "setting changes aside must not skip the tracking branch"
+    );
+    assert_eq!(
+        git_stdout(&work, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "feat",
+        "the checkout is what moved HEAD"
+    );
+    assert_eq!(
+        git_stdout(&work, &["show", "stash@{0}:README.md"]),
+        "dirty",
+        "the change is in the stash"
+    );
+    assert_eq!(
+        std::fs::read_to_string(work.join("README.md"))
+            .unwrap()
+            .trim(),
+        "x",
+        "the change left the checked-out tree"
     );
 }
 

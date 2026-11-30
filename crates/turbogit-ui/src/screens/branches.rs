@@ -13,7 +13,9 @@ use nsh_core::prelude::*;
 use turbogit_app::operation::Operation;
 use turbogit_app::persistence::BranchesViewOptions;
 use turbogit_app::shell_writes;
-use turbogit_app::state::{AppState, NewBranchBase, PendingConfirm, Toast};
+use turbogit_app::state::{
+    AppState, CheckoutMode, CheckoutTarget, NewBranchBase, PendingConfirm, Toast,
+};
 use turbogit_domain::model::{Branch, BranchKind, BranchSpec, RefState, Root, RootId};
 
 use crate::bridge::AppHandle;
@@ -2004,7 +2006,15 @@ pub fn checkout_branch(state: &mut AppState, root: &RootId, branch: &Branch) {
         });
         return;
     }
-    state.checkout_branch_op(root, branch.kind, &branch.name, branch.remote.as_deref());
+    state.checkout_branch(
+        CheckoutTarget {
+            root: root.clone(),
+            kind: branch.kind,
+            remote: branch.remote.clone(),
+            name: branch.name.clone(),
+        },
+        CheckoutMode::Direct,
+    );
 }
 
 /// The branch menu's twelve verbs in the designed order.

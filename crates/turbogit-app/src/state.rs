@@ -435,6 +435,22 @@ pub struct RewordDraft {
     pub commit: CommitId,
 }
 
+/// A branch row the user asked to check out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckoutTarget {
+    pub root: RootId,
+    pub kind: BranchKind,
+    pub remote: Option<String>,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckoutMode {
+    Direct,
+    /// Stash the worktree first so a dirty tree does not block the checkout.
+    SetAsideFirst,
+}
+
 #[derive(Clone)]
 pub enum PendingConfirm {
     /// Carries its `root` for the reason the delete confirms carry theirs: the
@@ -3402,76 +3418,35 @@ impl AppState {
         ));
     }
 
-    pub fn checkout_branch_op(
-        &mut self,
-        root: &RootId,
-        kind: BranchKind,
-        name: &str,
-        remote: Option<&str>,
-    ) {
-        let affected = Affected::Root(root.clone());
-        let nm = name.to_string();
-        match kind {
-            BranchKind::Local => {
-                let path = root.clone();
-                self.dispatch(Operation::custom(
-                    format!("Checkout {nm}"),
-                    affected,
-                    move |v| v.branch_checkout(path.as_path(), &nm),
-                ));
-            }
-            BranchKind::Remote => {
-                let remote = remote.unwrap_or("origin").to_string();
-                let path = root.clone();
-                self.dispatch(Operation::custom(
-                    format!("Checkout {nm} (new local)"),
-                    affected,
-                    move |v| {
-                        let start = format!("{remote}/{nm}");
-                        v.branch_create(path.as_path(), &nm, true, Some(&start))?;
-                        v.set_branch_upstream(path.as_path(), &nm, &start)
-                    },
-                ));
-            }
+    pub fn checkout_branch(&mut self, target: CheckoutTarget, mode: CheckoutMode) {
+        let CheckoutTarget {
+            root,
+            kind,
+            remote,
+            name,
+        } = target;
+        let mut label = if mode == CheckoutMode::SetAsideFirst {
+            format!("Set aside changes · Checkout {name}")
+        } else {
+            format!("Checkout {name}")
+        };
+        if kind == BranchKind::Remote {
+            label.push_str(" (new local)");
         }
-    }
-
-    pub fn checkout_branch_set_aside(
-        &mut self,
-        root: &RootId,
-        kind: BranchKind,
-        name: &str,
-        remote: Option<&str>,
-    ) {
-        let affected = Affected::Root(root.clone());
-        let nm = name.to_string();
-        match kind {
-            BranchKind::Local => {
-                let path = root.clone();
-                self.dispatch(Operation::custom(
-                    format!("Set aside changes · Checkout {nm}"),
-                    affected,
-                    move |v| {
-                        v.stash_push(path.as_path(), "set aside before checkout", false)?;
-                        v.branch_checkout(path.as_path(), &nm)
-                    },
-                ));
+        let path = root.clone();
+        self.dispatch(Operation::custom(label, Affected::Root(root), move |v| {
+            if mode == CheckoutMode::SetAsideFirst {
+                v.stash_push(path.as_path(), "set aside before checkout", false)?;
             }
-            BranchKind::Remote => {
-                let remote = remote.unwrap_or("origin").to_string();
-                let path = root.clone();
-                self.dispatch(Operation::custom(
-                    format!("Set aside changes · Checkout {nm} (new local)"),
-                    affected,
-                    move |v| {
-                        let start = format!("{remote}/{nm}");
-                        v.stash_push(path.as_path(), "set aside before checkout", false)?;
-                        v.branch_create(path.as_path(), &nm, true, Some(&start))?;
-                        v.set_branch_upstream(path.as_path(), &nm, &start)
-                    },
-                ));
+            match kind {
+                BranchKind::Local => v.branch_checkout(path.as_path(), &name),
+                BranchKind::Remote => {
+                    let start = format!("{}/{name}", remote.as_deref().unwrap_or("origin"));
+                    v.branch_create(path.as_path(), &name, true, Some(&start))?;
+                    v.set_branch_upstream(path.as_path(), &name, &start)
+                }
             }
-        }
+        }));
     }
 
     pub fn rebase_branch_onto_current(&mut self, root: &RootId, branch: &str, current: &str) {

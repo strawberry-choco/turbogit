@@ -4,7 +4,7 @@
 
 use nsh_base::{CommandItem, theme};
 use nsh_core::prelude::*;
-use turbogit_app::state::{AppState, NewBranchBase};
+use turbogit_app::state::{AppState, CheckoutMode, CheckoutTarget, NewBranchBase};
 use turbogit_domain::model::{BranchKind, Root, RootId};
 
 use crate::bridge::AppHandle;
@@ -339,7 +339,15 @@ pub fn choose(state: &mut AppState, entry: &Entry) {
             }
         }
         Entry::Remote { name, remote } => {
-            state.checkout_branch_op(&root_id, BranchKind::Remote, name, Some(remote.as_str()));
+            state.checkout_branch(
+                CheckoutTarget {
+                    root: root_id.clone(),
+                    kind: BranchKind::Remote,
+                    remote: Some(remote.to_string()),
+                    name: name.to_string(),
+                },
+                CheckoutMode::Direct,
+            );
         }
     }
 }
