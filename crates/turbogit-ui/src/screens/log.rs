@@ -2694,12 +2694,9 @@ fn apply_commit_action(state: &mut AppState, root: RootId, cid: String, action: 
                 .by_id(&root)
                 .is_some_and(|r| !r.status.changes.is_empty());
             if dirty {
-                state.ui.confirm = Some(PendingConfirm::CheckoutDirty {
+                state.ui.confirm = Some(PendingConfirm::CheckoutDirtyDetached {
                     root: root.clone(),
-                    target: cid.clone(),
-                    kind: turbogit_domain::model::BranchKind::Local,
-                    detach: true,
-                    remote: None,
+                    rev: cid.clone(),
                 });
             } else {
                 state.checkout_detached_op(&root, &cid);

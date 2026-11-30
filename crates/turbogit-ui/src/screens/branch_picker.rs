@@ -4,11 +4,11 @@
 
 use nsh_base::{CommandItem, theme};
 use nsh_core::prelude::*;
-use turbogit_app::state::{AppState, CheckoutMode, CheckoutTarget, NewBranchBase};
+use turbogit_app::state::{AppState, CheckoutTarget, NewBranchBase};
 use turbogit_domain::model::{BranchKind, Root, RootId};
 
 use crate::bridge::AppHandle;
-use crate::screens::branches::checkout_branch;
+use crate::screens::branches::checkout_target;
 use crate::test_ids;
 use crate::theme as data;
 use crate::ui::button::{ButtonProps, ButtonVariant, button};
@@ -335,19 +335,16 @@ pub fn choose(state: &mut AppState, entry: &Entry) {
                 .find(|b| &b.name == name && b.kind == BranchKind::Local)
                 .cloned()
             {
-                checkout_branch(state, &root_id, &branch);
+                state.request_checkout(checkout_target(&root_id, &branch));
             }
         }
         Entry::Remote { name, remote } => {
-            state.checkout_branch(
-                CheckoutTarget {
-                    root: root_id.clone(),
-                    kind: BranchKind::Remote,
-                    remote: Some(remote.to_string()),
-                    name: name.to_string(),
-                },
-                CheckoutMode::Direct,
-            );
+            state.request_checkout(CheckoutTarget {
+                root: root_id.clone(),
+                kind: BranchKind::Remote,
+                remote: Some(remote.to_string()),
+                name: name.to_string(),
+            });
         }
     }
 }

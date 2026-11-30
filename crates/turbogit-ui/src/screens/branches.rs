@@ -13,9 +13,7 @@ use nsh_core::prelude::*;
 use turbogit_app::operation::Operation;
 use turbogit_app::persistence::BranchesViewOptions;
 use turbogit_app::shell_writes;
-use turbogit_app::state::{
-    AppState, CheckoutMode, CheckoutTarget, NewBranchBase, PendingConfirm, Toast,
-};
+use turbogit_app::state::{AppState, CheckoutTarget, NewBranchBase, PendingConfirm, Toast};
 use turbogit_domain::model::{Branch, BranchKind, BranchSpec, RefState, Root, RootId};
 
 use crate::bridge::AppHandle;
@@ -1956,65 +1954,23 @@ fn activate_row(state: &mut AppState, row: &RowInfo) {
     else {
         return;
     };
-    checkout_branch(state, root, &branch);
+    request_checkout(state, root, &branch);
 }
 
-/// The check-out verb with its two preflights: a branch held by another
-/// worktree, and a dirty tree.
-pub fn checkout_branch(state: &mut AppState, root: &RootId, branch: &Branch) {
-    if let Some(worktree) = state
-        .caches
-        .worktrees(root)
-        .into_iter()
-        .flatten()
-        .find(|wt| wt.branch == branch.name)
-    {
-        state.ui.confirm = Some(PendingConfirm::CheckoutInWorktree {
-            branch: branch.name.clone(),
-            worktree: worktree.path.clone(),
-        });
-        return;
+/// Ask to check out a branch row. What may block it, and what each answer does,
+/// is the app's business; a screen's part is deciding which row was pressed.
+pub fn request_checkout(state: &mut AppState, root: &RootId, branch: &Branch) {
+    state.request_checkout(checkout_target(root, branch));
+}
+
+/// The checkout a branch row stands for.
+pub fn checkout_target(root: &RootId, branch: &Branch) -> CheckoutTarget {
+    CheckoutTarget {
+        root: root.clone(),
+        kind: branch.kind,
+        remote: branch.remote.clone(),
+        name: branch.name.clone(),
     }
-    let dirty = state
-        .multi
-        .by_id(root)
-        .is_some_and(|r| r.status.modified() > 0);
-    if dirty {
-        state.ui.confirm = Some(PendingConfirm::CheckoutDirty {
-            root: root.clone(),
-            target: branch.name.clone(),
-            kind: branch.kind,
-            detach: false,
-            remote: branch.remote.clone(),
-        });
-        return;
-    }
-    let held_locally = branch.kind == BranchKind::Remote
-        && state.multi.by_id(root).is_some_and(|r| {
-            r.branches
-                .iter()
-                .any(|b| b.kind == BranchKind::Local && b.name == branch.name && b.exists)
-        });
-    if held_locally {
-        state.ui.confirm = Some(PendingConfirm::CheckoutRemoteOntoLocal {
-            root: root.clone(),
-            name: branch.name.clone(),
-            remote: branch
-                .remote
-                .clone()
-                .unwrap_or_else(|| "origin".to_string()),
-        });
-        return;
-    }
-    state.checkout_branch(
-        CheckoutTarget {
-            root: root.clone(),
-            kind: branch.kind,
-            remote: branch.remote.clone(),
-            name: branch.name.clone(),
-        },
-        CheckoutMode::Direct,
-    );
 }
 
 /// The branch menu's twelve verbs in the designed order.
@@ -2244,7 +2200,7 @@ pub fn apply_branch_action(
             nsh_core::element::set_clipboard(branch.name.clone());
             state.ui.toast = Some(Toast::success(format!("Copied {}", branch.name)));
         }
-        BranchMenuAction::Checkout => checkout_branch(state, root, branch),
+        BranchMenuAction::Checkout => request_checkout(state, root, branch),
         BranchMenuAction::NewBranchFrom => state.open_new_branch(
             Some(root.clone()),
             NewBranchBase::Branch(BranchSpec::from(branch)),

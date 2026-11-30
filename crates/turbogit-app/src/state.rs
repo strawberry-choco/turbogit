@@ -499,14 +499,16 @@ pub enum PendingConfirm {
         root: RootId,
         index: usize,
     },
+    /// A branch checkout with a dirty tree: bring the changes along, set them
+    /// aside first, or cancel.
     CheckoutDirty {
+        target: CheckoutTarget,
+    },
+    /// A commit checkout with a dirty tree. Not a branch checkout: it lands on
+    /// a commit, so it has no kind and no remote to carry.
+    CheckoutDirtyDetached {
         root: RootId,
-        target: String,
-        kind: turbogit_domain::model::BranchKind,
-        detach: bool,
-        /// The remote a remote row came from, so the answer checks out the
-        /// row that was pressed rather than the `origin` default.
-        remote: Option<String>,
+        rev: String,
     },
     CheckoutInWorktree {
         branch: String,
@@ -516,9 +518,7 @@ pub enum PendingConfirm {
     /// answers are Cancel and Force, and Force discards the local branch's
     /// own commits, so the prompt says so.
     CheckoutRemoteOntoLocal {
-        root: RootId,
-        name: String,
-        remote: String,
+        target: CheckoutTarget,
     },
     GetFileFromBranch {
         root: RootId,
@@ -3447,6 +3447,67 @@ impl AppState {
                 }
             }
         }));
+    }
+
+    /// Ask to check out a branch: raise the one question that blocks it, or
+    /// perform it when nothing does. A screen's whole part in this is deciding
+    /// which row was pressed.
+    pub fn request_checkout(&mut self, target: CheckoutTarget) {
+        if let Some(question) = self.checkout_question(&target) {
+            self.ui.confirm = Some(question);
+            return;
+        }
+        self.checkout_branch(target, CheckoutMode::Direct);
+    }
+
+    /// The first question this checkout has to answer, in the order the
+    /// screens have always asked them: a worktree holding the branch, a dirty
+    /// tree, then a remote row whose name a local branch already holds.
+    ///
+    /// The order is deliberate and worth knowing before changing it: an answer
+    /// to the dirty-tree question performs the checkout directly, so the third
+    /// question is never reached on that path.
+    fn checkout_question(&self, target: &CheckoutTarget) -> Option<PendingConfirm> {
+        if let Some(worktree) = self
+            .caches
+            .worktrees(&target.root)
+            .into_iter()
+            .flatten()
+            .find(|wt| wt.branch == target.name)
+        {
+            return Some(PendingConfirm::CheckoutInWorktree {
+                branch: target.name.clone(),
+                worktree: worktree.path.clone(),
+            });
+        }
+        let root = self.multi.by_id(&target.root)?;
+        if root.status.modified() > 0 {
+            return Some(PendingConfirm::CheckoutDirty {
+                target: target.clone(),
+            });
+        }
+        let held_locally = target.kind == BranchKind::Remote
+            && root
+                .branches
+                .iter()
+                .any(|b| b.kind == BranchKind::Local && b.name == target.name && b.exists);
+        if held_locally {
+            return Some(PendingConfirm::CheckoutRemoteOntoLocal {
+                target: target.clone(),
+            });
+        }
+        None
+    }
+
+    /// The answer to the local-exists question: move the local branch onto the
+    /// remote's ref and switch to it, discarding the local branch's own commits.
+    pub fn force_checkout(&mut self, target: &CheckoutTarget) {
+        let start = format!(
+            "{}/{}",
+            target.remote.as_deref().unwrap_or("origin"),
+            target.name
+        );
+        self.reset_branch_onto_op(&target.root, &target.name, &start);
     }
 
     pub fn rebase_branch_onto_current(&mut self, root: &RootId, branch: &str, current: &str) {

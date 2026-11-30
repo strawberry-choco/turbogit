@@ -256,6 +256,7 @@ fn confirm_slug(confirm: &PendingConfirm) -> &'static str {
         PendingConfirm::DeleteLocalBranch { .. } => "delete-local-branch",
         PendingConfirm::DeleteRemoteBranch { .. } => "delete-remote-branch",
         PendingConfirm::CheckoutDirty { .. } => "checkout-dirty",
+        PendingConfirm::CheckoutDirtyDetached { .. } => "checkout-dirty-detached",
         PendingConfirm::CheckoutInWorktree { .. } => "checkout-in-worktree",
         PendingConfirm::CheckoutRemoteOntoLocal { .. } => "checkout-remote-onto-local",
         PendingConfirm::RemoveWorktree { .. } => "remove-worktree",

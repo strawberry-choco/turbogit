@@ -137,11 +137,12 @@ fn dirty_checkout_project() -> (tempfile::TempDir, PathBuf) {
 
 fn checkout_dirty(root: turbogit_domain::model::RootId) -> PendingConfirm {
     PendingConfirm::CheckoutDirty {
-        root,
-        target: "work".to_string(),
-        kind: BranchKind::Local,
-        detach: false,
-        remote: None,
+        target: turbogit_app::state::CheckoutTarget {
+            root,
+            kind: BranchKind::Local,
+            remote: None,
+            name: "work".to_string(),
+        },
     }
 }
 

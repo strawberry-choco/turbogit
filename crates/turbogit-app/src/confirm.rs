@@ -4,9 +4,7 @@ use turbogit_services::shelve_stash::stash_ref;
 
 use crate::operation::Operation;
 use crate::root_caches::Affected;
-use crate::state::{
-    AppState, BranchDeletePending, CheckoutMode, CheckoutTarget, PendingConfirm, short_sha,
-};
+use crate::state::{AppState, BranchDeletePending, CheckoutMode, PendingConfirm, short_sha};
 
 const DISCARD_PATHS_NAMED: usize = 8;
 
@@ -52,9 +50,7 @@ pub fn prompt(state: &AppState, c: &PendingConfirm) -> Prompt {
             let total: usize = rows.iter().map(|(_, changes)| changes.len()).sum();
             let repos: Vec<String> = rows
                 .iter()
-                .map(|(root, changes)| {
-                    format!("{} · {} file(s)", root.name(), changes.len())
-                })
+                .map(|(root, changes)| format!("{} · {} file(s)", root.name(), changes.len()))
                 .collect();
             Prompt {
                 rows: vec![
@@ -68,10 +64,7 @@ pub fn prompt(state: &AppState, c: &PendingConfirm) -> Prompt {
                 buttons: vec![Button::ok(), Button::cancel()],
             }
         }
-        PendingConfirm::Discard {
-            root: _,
-            changes,
-        } => {
+        PendingConfirm::Discard { root: _, changes } => {
             let n = changes.len();
             let mut named: Vec<String> = changes
                 .iter()
@@ -91,10 +84,7 @@ pub fn prompt(state: &AppState, c: &PendingConfirm) -> Prompt {
                 disclosure: None,
                 buttons: vec![
                     Button::new("Shelve first", ConfirmAction::ShelveFirst),
-                    Button::new(
-                        format!("Discard {n}-file changes"),
-                        ConfirmAction::Confirm,
-                    ),
+                    Button::new(format!("Discard {n}-file changes"), ConfirmAction::Confirm),
                     Button::new("Cancel", ConfirmAction::Close),
                 ],
             }
@@ -111,67 +101,52 @@ pub fn prompt(state: &AppState, c: &PendingConfirm) -> Prompt {
             }
             Prompt {
                 rows,
-                disclosure: state.ui.branches_delete_unmerged.as_ref().map(|unmerged| {
-                    Disclosure {
+                disclosure: state
+                    .ui
+                    .branches_delete_unmerged
+                    .as_ref()
+                    .map(|unmerged| Disclosure {
                         label: unmerged.link_label(),
                         action: ConfirmAction::OpenUnmerged,
-                    }
-                }),
+                    }),
                 buttons: vec![Button::ok(), Button::cancel()],
             }
         }
-        PendingConfirm::DeleteRemoteBranch {
-            remote,
-            name,
-            ..
-        } => Prompt::question(
+        PendingConfirm::DeleteRemoteBranch { remote, name, .. } => Prompt::question(
             format!("Delete remote branch '{remote}/{name}'? This cannot be undone."),
             vec![Button::ok(), Button::cancel()],
         ),
-        PendingConfirm::CheckoutDirty { target, .. } => Prompt {
-            rows: vec![
-                Row::strip(vec![format!(
-                    "You have uncommitted changes. Switch to '{target}'?"
-                )]),
-                Row::strip(vec![
-                    "Bring along — changes come with you; if any conflict with the other branch, checkout is refused and nothing changes."
-                        .to_string(),
-                ]),
-                Row::strip(vec![
-                    "Set aside — changes are stashed now and can be brought back afterwards."
-                        .to_string(),
-                ]),
-            ],
-            disclosure: None,
-            buttons: vec![
-                Button::new("Bring along", ConfirmAction::BringAlong),
-                Button::new("Set aside", ConfirmAction::SetAside),
-                Button::new("Cancel", ConfirmAction::Close),
-            ],
-        },
-        PendingConfirm::CheckoutRemoteOntoLocal { name, remote, .. } => Prompt {
-            rows: vec![
-                Row::strip(vec![format!(
-                    "A local branch named '{name}' already exists."
-                )]),
-                Row::strip(vec![format!(
-                    "Force checkout moves it onto '{remote}/{name}' and switches to it, \
-                     discarding commits that exist only on the local branch."
-                )]),
-            ],
-            disclosure: None,
-            buttons: vec![
-                Button::new("Force checkout", ConfirmAction::ForceCheckout),
-                Button::cancel(),
-            ],
-        },
+        PendingConfirm::CheckoutDirty { target } => dirty_checkout_prompt(&target.name),
+        PendingConfirm::CheckoutDirtyDetached { rev, .. } => dirty_checkout_prompt(rev),
+        PendingConfirm::CheckoutRemoteOntoLocal { target } => {
+            let name = &target.name;
+            let remote = target.remote.as_deref().unwrap_or("origin");
+            Prompt {
+                rows: vec![
+                    Row::strip(vec![format!(
+                        "A local branch named '{name}' already exists."
+                    )]),
+                    Row::strip(vec![format!(
+                        "Force checkout moves it onto '{remote}/{name}' and switches to it, \
+                         discarding commits that exist only on the local branch."
+                    )]),
+                ],
+                disclosure: None,
+                buttons: vec![
+                    Button::new("Force checkout", ConfirmAction::ForceCheckout),
+                    Button::cancel(),
+                ],
+            }
+        }
         PendingConfirm::CheckoutInWorktree { branch, worktree } => Prompt {
             rows: vec![
                 Row::strip(vec![format!(
                     "'{branch}' is already checked out in another worktree:"
                 )]),
                 Row::strip(vec![worktree.display().to_string()]),
-                Row::strip(vec!["Switch there, or close that worktree first.".to_string()]),
+                Row::strip(vec![
+                    "Switch there, or close that worktree first.".to_string(),
+                ]),
             ],
             disclosure: None,
             buttons: vec![Button::ok()],
@@ -295,44 +270,26 @@ pub fn apply(state: &mut AppState, c: &PendingConfirm, action: ConfirmAction) {
             ConfirmAction::Close => clear_branch_delete(state),
             _ => {}
         },
-        PendingConfirm::CheckoutDirty {
-            root,
-            target,
-            kind,
-            detach,
-            remote,
-        } => match action {
+        PendingConfirm::CheckoutDirty { target } => match action {
             ConfirmAction::BringAlong => {
                 state.ui.confirm = None;
-                if *detach {
-                    state.checkout_detached_op(root, target);
-                } else {
-                    state.checkout_branch(
-                        CheckoutTarget {
-                            root: root.clone(),
-                            kind: *kind,
-                            remote: remote.clone(),
-                            name: target.clone(),
-                        },
-                        CheckoutMode::Direct,
-                    );
-                }
+                state.checkout_branch(target.clone(), CheckoutMode::Direct);
             }
             ConfirmAction::SetAside => {
                 state.ui.confirm = None;
-                if *detach {
-                    state.checkout_detached_set_aside(root, target);
-                } else {
-                    state.checkout_branch(
-                        CheckoutTarget {
-                            root: root.clone(),
-                            kind: *kind,
-                            remote: remote.clone(),
-                            name: target.clone(),
-                        },
-                        CheckoutMode::SetAsideFirst,
-                    );
-                }
+                state.checkout_branch(target.clone(), CheckoutMode::SetAsideFirst);
+            }
+            ConfirmAction::Close => state.ui.confirm = None,
+            _ => {}
+        },
+        PendingConfirm::CheckoutDirtyDetached { root, rev } => match action {
+            ConfirmAction::BringAlong => {
+                state.ui.confirm = None;
+                state.checkout_detached_op(root, rev);
+            }
+            ConfirmAction::SetAside => {
+                state.ui.confirm = None;
+                state.checkout_detached_set_aside(root, rev);
             }
             ConfirmAction::Close => state.ui.confirm = None,
             _ => {}
@@ -395,29 +352,14 @@ pub fn run(state: &mut AppState, c: PendingConfirm) {
                 move |v| v.branch_delete_remote(root.as_path(), &remote, &name),
             ));
         }
-        PendingConfirm::CheckoutDirty {
-            root,
-            target,
-            kind,
-            detach,
-            remote,
-        } => {
-            if detach {
-                state.checkout_detached_op(&root, &target);
-            } else {
-                state.checkout_branch(
-                    CheckoutTarget {
-                        root,
-                        kind,
-                        remote,
-                        name: target,
-                    },
-                    CheckoutMode::Direct,
-                );
-            }
+        PendingConfirm::CheckoutDirty { target } => {
+            state.checkout_branch(target, CheckoutMode::Direct);
         }
-        PendingConfirm::CheckoutRemoteOntoLocal { root, name, remote } => {
-            state.reset_branch_onto_op(&root, &name, &format!("{remote}/{name}"));
+        PendingConfirm::CheckoutDirtyDetached { root, rev } => {
+            state.checkout_detached_op(&root, &rev);
+        }
+        PendingConfirm::CheckoutRemoteOntoLocal { target } => {
+            state.force_checkout(&target);
         }
         PendingConfirm::CheckoutInWorktree { .. } => {}
         PendingConfirm::InitHere => state.init_repo(),
@@ -536,5 +478,31 @@ impl Button {
 
     fn cancel() -> Self {
         Self::new("Cancel", ConfirmAction::Close)
+    }
+}
+
+/// The dirty-tree question, shared by a branch checkout and a commit checkout:
+/// the answer means the same thing for both, only what they switch to differs.
+fn dirty_checkout_prompt(label: &str) -> Prompt {
+    Prompt {
+        rows: vec![
+            Row::strip(vec![format!(
+                "You have uncommitted changes. Switch to '{label}'?"
+            )]),
+            Row::strip(vec![
+                "Bring along — changes come with you; if any conflict with the other branch, checkout is refused and nothing changes."
+                    .to_string(),
+            ]),
+            Row::strip(vec![
+                "Set aside — changes are stashed now and can be brought back afterwards."
+                    .to_string(),
+            ]),
+        ],
+        disclosure: None,
+        buttons: vec![
+            Button::new("Bring along", ConfirmAction::BringAlong),
+            Button::new("Set aside", ConfirmAction::SetAside),
+            Button::new("Cancel", ConfirmAction::Close),
+        ],
     }
 }
