@@ -14,9 +14,7 @@
 //! over the live selection — computed here at render time so it can never
 //! drift from the repos' actual state.
 
-use egui::{
-    Align, Align2, Color32, Key, Layout, Sense, TextEdit, Ui, Vec2, WidgetInfo, WidgetType,
-};
+use egui::{Align, Color32, Key, Layout, Sense, TextEdit, Ui, Vec2, WidgetInfo, WidgetType};
 use turbogit_app::bulk_ops::{BranchAction, BulkOp, BulkPlan, PreflightRow, SkipReason};
 use turbogit_app::state::AppState;
 
@@ -70,10 +68,9 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
     }
     let ctx = ui.ctx().clone();
     let mut open = true;
-    let mut win = egui::Window::new(op.label())
+    let mut win = super::modal_window(egui::Window::new(op.label()))
         .open(&mut open)
-        .resizable(false)
-        .anchor(Align2::CENTER_CENTER, Vec2::ZERO);
+        .resizable(false);
     if op == BulkOp::Custom {
         // The command input, recents row, and 390px-offset matrix columns
         // need a wider modal than the auto-sized window would pick.

@@ -12,7 +12,7 @@ use crate::theme::Palette;
 use crate::ui::components;
 use crate::ui::conflicts;
 use crate::ui::widgets::PaneColumn;
-use egui::{Align, Align2, Color32, Layout, ProgressBar, Sense, Ui, Vec2};
+use egui::{Align, Color32, Layout, ProgressBar, Sense, Ui, Vec2};
 use turbogit_app::bulk_ops::BulkOp;
 use turbogit_app::bulk_run::RowState;
 use turbogit_app::state::AppState;
@@ -210,10 +210,9 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
     // Keep the elapsed ticker and progress bar moving between events.
     ctx.request_repaint_after(std::time::Duration::from_millis(200));
     let mut open = true;
-    egui::Window::new(title)
+    super::modal_window(egui::Window::new(title))
         .open(&mut open)
         .resizable(false)
-        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .show(&ctx, |ui| body(ui, state));
     if !open {
         state.ui.bulk_run = None;
@@ -340,10 +339,9 @@ pub fn show_cherry(ui: &mut Ui, state: &mut AppState) {
     // Keep the elapsed ticker and progress bar moving between events.
     ctx.request_repaint_after(std::time::Duration::from_millis(200));
     let mut open = true;
-    egui::Window::new("Cherry-pick across — live")
+    super::modal_window(egui::Window::new("Cherry-pick across — live"))
         .open(&mut open)
         .resizable(false)
-        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .show(&ctx, |ui| cherry_body(ui, state));
     if !open {
         state.ui.cherry_run = None;

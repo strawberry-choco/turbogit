@@ -40,7 +40,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
     let ctx = ui.ctx().clone();
     let mut open = true;
     let source = state.ui.dlg.get_from_branch_source.clone();
-    egui::Window::new(format!("{VERB} · {source}"))
+    super::modal_window(egui::Window::new(format!("{VERB} · {source}")))
         .open(&mut open)
         .default_width(620.0)
         .show(&ctx, |ui| body(ui, state));

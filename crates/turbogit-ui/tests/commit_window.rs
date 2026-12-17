@@ -780,12 +780,13 @@ fn sidebar_selection_refocuses_tree_collapsing_other_groups() {
     );
 }
 
-/// **The commit column width is unchanged, and no other pane's width moved.**
+/// **The commit column has one width, and no other pane's width moved.**
 ///
-/// The header shed two icons rather than borrowing width, so this is a
-/// regression gate with a number in it: `COMMIT_PANEL_WIDTH` is 340 and lives in
-/// the commit-window module (it is deliberately *not* a theme token), and the
-/// split between the two zones is measured at that width.
+/// The authoring column is now 380 points: it owns the commit message, its
+/// meta row, and the staged-file tree at once, and the extra 40 points came
+/// from the flexible preview zone rather than from a sibling pane. The number
+/// lives in the commit-window module (it is deliberately *not* a theme token),
+/// and the split between the two zones is measured at that width.
 ///
 /// The split is asserted *relatively* — preview edge minus changes edge equals
 /// `COMMIT_PANEL_WIDTH` — rather than against `SIDEBAR_WIDTH`. The sidebar's
@@ -806,12 +807,13 @@ fn commit_window_layout_is_fixed_panel_plus_flexible_preview() {
     let h = harness(app_state(std::slice::from_ref(&repo.path)));
     h.get_by_label("base.txt");
 
-    // The width itself: unchanged, and still owned by this module.
+    // The width itself: still owned by this module, and still the one number
+    // both zones are measured from.
     assert_eq!(
         turbogit_ui::ui::commit_window::COMMIT_PANEL_WIDTH,
-        340.0,
-        "the commit column keeps its width. The header shed two icons and gave \
-         the filter its own row; it did not borrow width from anywhere."
+        380.0,
+        "the commit column grew by 40 points so the message card has room; \
+         the preview zone remains the flexible remainder."
     );
 
     // The changes card *is* the column: it fills the fixed width exactly.
@@ -2124,7 +2126,7 @@ fn the_file_filter_gets_its_own_full_width_row_under_the_header() {
          something",
         frame.width()
     );
-    // The historical squeeze, kept as a floor: the 340px column must never cost
+    // The historical squeeze, kept as a floor: the fixed column must never cost
     // the filter its own hint text again.
     assert!(
         frame.width() >= 96.0,

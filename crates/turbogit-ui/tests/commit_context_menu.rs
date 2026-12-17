@@ -1106,9 +1106,9 @@ mod surface {
     fn new_branch_and_new_tag_seed_their_dialogs_with_the_right_clicked_commit() {
         let seed = seeded_repo("seeded");
         let mut harness = log_harness(&seed);
-
         right_click_row(&mut harness, "alpha: first commit");
         click_menu_item(&mut harness, "New branch");
+        settle(&mut harness);
         let st = harness.state();
         assert_eq!(st.ui.dialog, Some(turbogit_app::state::Dialog::NewBranch));
         assert_eq!(
@@ -1121,6 +1121,11 @@ mod surface {
             "creating a branch does not move me"
         );
         assert_eq!(menu_target(&harness), None, "and the menu closed");
+
+        // The branch dialog is modal; close it before opening the commit
+        // menu behind it for the tag half of the test.
+        harness.get_by_label("Cancel").click();
+        settle(&mut harness);
 
         right_click_row(&mut harness, "alpha: first commit");
         click_menu_item(&mut harness, "New tag");
@@ -1565,7 +1570,8 @@ mod surface {
         // The branch lives in the row's repository, so this is the row that
         // carries the commit: whichever repository the picker is listing, the
         // same row name is here, and only one of them can be the right one.
-        picker_row(&harness, "landing").click();
+        // The picker is scoped to its modal, not to the leftmost match.
+        picker_row(&harness, "Cherry-pick to branch", "landing").click();
         // Any toast means the operation settled; a success is not the assertion
         // (see below — a refusal is how it fails today, and it fails just as
         // visibly).
@@ -1610,16 +1616,20 @@ mod surface {
         );
     }
 
-    /// The new-branch dialog's own row for `branch`, disambiguated from the
-    /// branches pane's identically named rows: the dialog is a default-positioned
-    /// area at the far left, so its rows are the leftmost.
+    /// The dialog's own row for `branch`, disambiguated from the branches pane's
+    /// identically named rows by containing them in the modal window rect.
     fn picker_row<'h>(
         harness: &'h Harness<'_, AppState>,
+        window: &'h str,
         branch: &'h str,
     ) -> egui_kittest::Node<'h> {
+        let window = harness
+            .get_by_role_and_label(egui::accesskit::Role::Window, window)
+            .rect();
         harness
             .query_all_by_label(branch)
             .filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+            .filter(|n| window.contains_rect(n.rect()))
             .min_by_key(|n| n.rect().left() as i32)
             .unwrap_or_else(|| panic!("the picker's {branch:?} row"))
     }

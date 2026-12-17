@@ -41,7 +41,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
     };
     let ctx = ui.ctx().clone();
     let mut open = true;
-    egui::Window::new("Reword commit")
+    super::modal_window(egui::Window::new("Reword commit"))
         .open(&mut open)
         .default_width(420.0)
         .show(&ctx, |ui| body(ui, state, &draft));

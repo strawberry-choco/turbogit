@@ -211,143 +211,142 @@ pub fn render(ui: &mut Ui, state: &mut AppState) {
     {
         state.dispatch(writes::resolve_simple(&r, &status));
     }
-    // Structured 3-way merge editor window (issue #15 redesign): three equal
-    // panes Local | Result | Incoming over discrete conflict blocks.
-    if let Some(path) = state.ui.conflict_open.clone() {
-        let ctx = ui.ctx().clone();
-        let path_disp = path.display().to_string();
-        let mut open = true;
-        egui::Window::new(format!("Merge: {path_disp}"))
-            .open(&mut open)
-            .default_width(980.0)
-            .show(&ctx, |ui| {
-                let segs = state.ui.conflict_segs.clone();
-                let remaining = state.ui.conflict_res.iter().filter(|r| r.is_none()).count();
+}
 
-                // Pane headers: three EQUAL panes; Result is outlined as focused.
-                crate::ui::kit::conflict_pane::equal_panes(ui, |cols| {
-                    crate::ui::kit::conflict_pane::pane_header(
-                        &mut cols[0],
-                        "Local (Yours)",
-                        false,
-                    );
-                    crate::ui::kit::conflict_pane::pane_header(&mut cols[1], "Result", true);
-                    crate::ui::kit::conflict_pane::pane_header(
-                        &mut cols[2],
-                        "Incoming (Theirs)",
-                        false,
-                    );
-                });
+/// The structured 3-way merge editor window (issue #15 redesign): three equal
+/// panes Local | Result | Incoming over discrete conflict blocks.
+///
+/// Rendered by the shell's floating-surface pass, not by [`render`]: the merge
+/// editor is a modal, and a modal rendered inside the Commit tool window would
+/// be disabled by the same modal gate that dims the shell behind it.
+pub fn render_merge_editor(ui: &mut Ui, state: &mut AppState) {
+    let Some(path) = state.ui.conflict_open.clone() else {
+        return;
+    };
+    let ctx = ui.ctx().clone();
+    let path_disp = path.display().to_string();
+    let mut open = true;
+    super::modal_window(egui::Window::new(format!("Merge: {path_disp}")))
+        .open(&mut open)
+        .default_width(super::modal_width(&ctx, 980.0))
+        .show(&ctx, |ui| {
+            let segs = state.ui.conflict_segs.clone();
+            let remaining = state.ui.conflict_res.iter().filter(|r| r.is_none()).count();
 
-                ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
-                    // Conflict resolutions are indexed by conflict ORDINAL,
-                    // not by segment position (normal segments interleave).
-                    let mut ci = 0usize;
-                    for (ours, theirs, is_conf) in segs.iter() {
-                        if !*is_conf {
-                            let text = ours.as_str();
-                            crate::ui::kit::conflict_pane::equal_panes(ui, |cols| {
-                                for col in cols.iter_mut() {
-                                    col.label(
-                                        RichText::new(text).monospace().color(Palette::INK_2),
-                                    );
-                                }
-                            });
-                        } else {
-                            let res_i = ci;
-                            ci += 1;
-                            let block = res_i + 1;
-                            // Marker strips frame the discrete conflict block.
-                            // The three literals come from `turbogit_domain` —
-                            // the crate that also parses them — so this painter
-                            // cannot name a different marker than the parser.
-                            crate::ui::kit::conflict_pane::equal_panes(ui, |cols| {
-                                crate::ui::kit::conflict_pane::marker_strip(
-                                    &mut cols[0],
-                                    CONFLICT_MARKER_OURS,
-                                );
-                                crate::ui::kit::conflict_pane::marker_strip(
-                                    &mut cols[1],
-                                    CONFLICT_MARKER_SEPARATOR,
-                                );
-                                crate::ui::kit::conflict_pane::marker_strip(
-                                    &mut cols[2],
-                                    CONFLICT_MARKER_THEIRS,
-                                );
-                            });
-                            // Tinted yours/theirs sections + read-only result.
-                            let chosen = state.ui.conflict_res.get(res_i).copied().flatten();
-                            let result_text =
-                                chosen.and_then(|choice| resolved_block_text(ours, theirs, choice));
-                            crate::ui::kit::conflict_pane::equal_panes(ui, |cols| {
-                                crate::ui::kit::conflict_pane::side_section(
-                                    &mut cols[0],
-                                    ours,
-                                    Side::Local,
-                                );
-                                crate::ui::kit::conflict_pane::result_cell(
-                                    &mut cols[1],
-                                    result_text,
-                                );
-                                crate::ui::kit::conflict_pane::side_section(
-                                    &mut cols[2],
-                                    theirs,
-                                    Side::Incoming,
-                                );
-                            });
-                            // Per-block resolutions drive the composed Result.
-                            ui.horizontal(|ui| {
-                                if ui.button(format!("Accept Yours {block}")).clicked() {
-                                    resolve(state, res_i, CHOICE_OURS);
-                                }
-                                if ui.button(format!("Accept Theirs {block}")).clicked() {
-                                    resolve(state, res_i, CHOICE_THEIRS);
-                                }
-                                if ui.button(format!("Ignore {block}")).clicked() {
-                                    resolve(state, res_i, CHOICE_BOTH_OURS_FIRST);
-                                }
-                            });
-                            ui.add_space(4.0);
+            // Pane headers: three EQUAL panes; Result is outlined as focused.
+            crate::ui::kit::conflict_pane::equal_panes(ui, |cols| {
+                crate::ui::kit::conflict_pane::pane_header(&mut cols[0], "Local (Yours)", false);
+                crate::ui::kit::conflict_pane::pane_header(&mut cols[1], "Result", true);
+                crate::ui::kit::conflict_pane::pane_header(
+                    &mut cols[2],
+                    "Incoming (Theirs)",
+                    false,
+                );
+            });
+
+            ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
+                // Conflict resolutions are indexed by conflict ORDINAL,
+                // not by segment position (normal segments interleave).
+                let mut ci = 0usize;
+                for (ours, theirs, is_conf) in segs.iter() {
+                    if !*is_conf {
+                        let text = ours.as_str();
+                        crate::ui::kit::conflict_pane::equal_panes(ui, |cols| {
+                            for col in cols.iter_mut() {
+                                col.label(RichText::new(text).monospace().color(Palette::INK_2));
+                            }
+                        });
+                    } else {
+                        let res_i = ci;
+                        ci += 1;
+                        let block = res_i + 1;
+                        // Marker strips frame the discrete conflict block.
+                        // The three literals come from `turbogit_domain` —
+                        // the crate that also parses them — so this painter
+                        // cannot name a different marker than the parser.
+                        crate::ui::kit::conflict_pane::equal_panes(ui, |cols| {
+                            crate::ui::kit::conflict_pane::marker_strip(
+                                &mut cols[0],
+                                CONFLICT_MARKER_OURS,
+                            );
+                            crate::ui::kit::conflict_pane::marker_strip(
+                                &mut cols[1],
+                                CONFLICT_MARKER_SEPARATOR,
+                            );
+                            crate::ui::kit::conflict_pane::marker_strip(
+                                &mut cols[2],
+                                CONFLICT_MARKER_THEIRS,
+                            );
+                        });
+                        // Tinted yours/theirs sections + read-only result.
+                        let chosen = state.ui.conflict_res.get(res_i).copied().flatten();
+                        let result_text =
+                            chosen.and_then(|choice| resolved_block_text(ours, theirs, choice));
+                        crate::ui::kit::conflict_pane::equal_panes(ui, |cols| {
+                            crate::ui::kit::conflict_pane::side_section(
+                                &mut cols[0],
+                                ours,
+                                Side::Local,
+                            );
+                            crate::ui::kit::conflict_pane::result_cell(&mut cols[1], result_text);
+                            crate::ui::kit::conflict_pane::side_section(
+                                &mut cols[2],
+                                theirs,
+                                Side::Incoming,
+                            );
+                        });
+                        // Per-block resolutions drive the composed Result.
+                        ui.horizontal(|ui| {
+                            if ui.button(format!("Accept Yours {block}")).clicked() {
+                                resolve(state, res_i, CHOICE_OURS);
+                            }
+                            if ui.button(format!("Accept Theirs {block}")).clicked() {
+                                resolve(state, res_i, CHOICE_THEIRS);
+                            }
+                            if ui.button(format!("Ignore {block}")).clicked() {
+                                resolve(state, res_i, CHOICE_BOTH_OURS_FIRST);
+                            }
+                        });
+                        ui.add_space(4.0);
+                    }
+                }
+            });
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                // Through the one shared pluralisation helper,
+                // not this file's own conditional.
+                ui.label(
+                    RichText::new(
+                        components::counted(remaining, "conflict", "conflicts") + " remaining",
+                    )
+                    .color(Palette::INK_2),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Apply enables ONLY at zero remaining and writes the
+                    // composed result through the engine's resolution flow.
+                    if ui
+                        .add_enabled(remaining == 0, egui::Button::new("Apply"))
+                        .clicked()
+                    {
+                        let content = compose(&segs, &state.ui.conflict_res);
+                        if let Some(r) = &state.selected_root {
+                            state.dispatch(writes::apply_merge_resolution(
+                                r,
+                                path.as_path(),
+                                &content,
+                            ));
                         }
+                        state.ui.conflict_open = None;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        state.ui.conflict_open = None;
                     }
                 });
-
-                ui.separator();
-                ui.horizontal(|ui| {
-                    // Through the one shared pluralisation helper,
-                    // not this file's own conditional.
-                    ui.label(
-                        RichText::new(
-                            components::counted(remaining, "conflict", "conflicts") + " remaining",
-                        )
-                        .color(Palette::INK_2),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Apply enables ONLY at zero remaining and writes the
-                        // composed result through the engine's resolution flow.
-                        if ui
-                            .add_enabled(remaining == 0, egui::Button::new("Apply"))
-                            .clicked()
-                        {
-                            let content = compose(&segs, &state.ui.conflict_res);
-                            if let Some(r) = &state.selected_root {
-                                state.dispatch(writes::apply_merge_resolution(
-                                    r,
-                                    path.as_path(),
-                                    &content,
-                                ));
-                            }
-                            state.ui.conflict_open = None;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            state.ui.conflict_open = None;
-                        }
-                    });
-                });
             });
-        if !open {
-            state.ui.conflict_open = None;
-        }
+        });
+    if !open {
+        state.ui.conflict_open = None;
     }
 }
 

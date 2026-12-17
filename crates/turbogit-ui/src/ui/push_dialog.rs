@@ -37,7 +37,7 @@ use turbogit_domain::model::{
 pub fn show(ui: &mut Ui, state: &mut AppState) {
     let ctx = ui.ctx().clone();
     let mut open = true;
-    egui::Window::new("Push")
+    super::modal_window(egui::Window::new("Push"))
         .open(&mut open)
         .default_width(560.0)
         .show(&ctx, |ui| {

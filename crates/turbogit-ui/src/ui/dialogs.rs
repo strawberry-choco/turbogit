@@ -60,7 +60,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, dialog: Dialog) {
         // rebase editor (issue 30) is likewise routed to its own module.
         _ => return,
     };
-    egui::Window::new(title)
+    super::modal_window(egui::Window::new(title))
         .open(&mut open)
         .show(&ctx, |ui| match dialog {
             Dialog::NewBranch => new_branch(ui, state),

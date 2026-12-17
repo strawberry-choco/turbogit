@@ -2299,7 +2299,7 @@ fn measure_pane_header(pane: ChromePane) -> PaintedHeader {
 /// **What "identical" means is the header's own geometry, not where the header
 /// sits on the screen.** The worktrees, submodules and log panes each fill the
 /// central panel, so their bands land on the same rect and that equality is
-/// asserted for them directly. The changes card does not: it is a 340px card
+/// asserted for them directly. The changes card does not: it is a fixed-width card
 /// inside a two-zone layout, so its band is the card's width and its y is
 /// wherever that card falls. Comparing absolute rects across the two kinds would
 /// be comparing a pane's *placement*, which is the pane's business — and would

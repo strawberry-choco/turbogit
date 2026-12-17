@@ -21,9 +21,9 @@ use crate::ui::widgets;
 pub fn show(ui: &mut Ui, state: &mut AppState) {
     let ctx = ui.ctx().clone();
     let mut open = true;
-    egui::Window::new("Cherry-pick across repositories")
+    super::modal_window(egui::Window::new("Cherry-pick across repositories"))
         .open(&mut open)
-        .default_width(920.0)
+        .default_width(super::modal_width(&ctx, 920.0))
         .show(&ctx, |ui| body(ui, state));
     if !open {
         state.ui.dialog = None;

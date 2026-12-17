@@ -33,7 +33,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 
     let ctx = ui.ctx().clone();
     let mut open = state.ui.smart_rule_editor_open;
-    egui::Window::new("Smart Group Rule")
+    super::modal_window(egui::Window::new("Smart Group Rule"))
         .open(&mut open)
         .default_width(MODAL_WIDTH)
         .resizable(false)

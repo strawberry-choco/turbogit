@@ -47,19 +47,27 @@ const SUBMODULE_COLUMNS: [PaneColumn; 5] = [
 ];
 
 pub fn show(ui: &mut Ui, state: &mut AppState) {
-    column_table::column_table_pane(
+    widgets::card(
         ui,
-        state,
-        PaneTable {
-            title: "SUBMODULES",
-            columns: &SUBMODULE_COLUMNS,
-            loading: "Loading submodules…",
-            empty: "No registered submodules in this repository.",
-            cached: |state, id| state.caches.submodules(id).map(<[_]>::to_vec),
-            // No header action: a submodule's verbs live on its own row, next to
-            // the state they apply to.
-            actions: &mut |_ui, _state| {},
-            row: &mut submodule_row,
+        // Full-bleed for the same reason as Worktrees: the shared pane header
+        // is the pane's top edge, not a card-inset band.
+        widgets::CardFrame::default().padded(0).stretch_height(),
+        |ui| {
+            column_table::column_table_pane(
+                ui,
+                state,
+                PaneTable {
+                    title: "SUBMODULES",
+                    columns: &SUBMODULE_COLUMNS,
+                    loading: "Loading submodules…",
+                    empty: "No registered submodules in this repository.",
+                    cached: |state, id| state.caches.submodules(id).map(<[_]>::to_vec),
+                    // No header action: a submodule's verbs live on its own row, next to
+                    // the state they apply to.
+                    actions: &mut |_ui, _state| {},
+                    row: &mut submodule_row,
+                },
+            );
         },
     );
 }

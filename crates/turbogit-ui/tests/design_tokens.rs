@@ -2295,6 +2295,8 @@ const TOKEN_INVENTORY: &[&str] = &[
     "DIFF_DEL_ACCENT",
     // --- Palette: the left rail's own surface
     "SIDEBAR",
+    // --- Palette: modal backdrop
+    "MODAL_SCRIM",
     // --- Module-level: tint fractions
     "SECTION_TINT",
     "MARKER_TINT",

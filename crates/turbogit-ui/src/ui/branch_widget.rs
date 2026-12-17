@@ -421,7 +421,7 @@ pub fn branches_popup(ui: &mut Ui, state: &mut AppState) {
         .and_then(|id| state.multi.by_id(id))
         .cloned();
 
-    egui::Window::new("Branches")
+    super::modal_window(egui::Window::new("Branches"))
         .open(&mut open)
         .default_width(420.0)
         .show(&ctx, |ui| {

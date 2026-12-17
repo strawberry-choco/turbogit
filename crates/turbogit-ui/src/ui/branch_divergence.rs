@@ -45,7 +45,7 @@ pub fn render(ui: &mut Ui, state: &mut AppState) {
     }
 
     let mut open = true;
-    egui::Window::new("Branches diverged")
+    super::modal_window(egui::Window::new("Branches diverged"))
         .id(egui::Id::new("branch_divergence"))
         .open(&mut open)
         .default_width(520.0)

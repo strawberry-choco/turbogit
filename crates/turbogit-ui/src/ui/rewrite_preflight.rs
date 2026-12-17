@@ -103,7 +103,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
     };
     let ctx = ui.ctx().clone();
     let mut open = true;
-    egui::Window::new(window_title(&pf.verb))
+    super::modal_window(egui::Window::new(window_title(&pf.verb)))
         .open(&mut open)
         .default_width(460.0)
         .show(&ctx, |ui| body(ui, state, &pf));

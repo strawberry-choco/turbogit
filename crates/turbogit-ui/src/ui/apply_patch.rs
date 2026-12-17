@@ -53,7 +53,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         .as_ref()
         .map(|r| r.name())
         .unwrap_or_default();
-    egui::Window::new(format!("{VERB} · {root}"))
+    super::modal_window(egui::Window::new(format!("{VERB} · {root}")))
         .open(&mut open)
         .default_width(660.0)
         .show(&ctx, |ui| body(ui, state));

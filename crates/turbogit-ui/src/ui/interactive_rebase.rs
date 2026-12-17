@@ -41,11 +41,11 @@ const CHIPS: [(&str, RebaseAction); 7] = [
 pub fn show(ui: &mut Ui, state: &mut AppState) {
     let ctx = ui.ctx().clone();
     let mut open = true;
-    egui::Window::new("Interactive Rebase")
+    super::modal_window(egui::Window::new("Interactive Rebase"))
         .open(&mut open)
         // Seven verb chips, a hash, a subject and the move buttons share one
         // row: narrower than this and the subject runs under the buttons.
-        .default_width(1240.0)
+        .default_width(super::modal_width(&ctx, 1240.0))
         .show(&ctx, |ui| body(ui, state));
     if !open {
         close(state);

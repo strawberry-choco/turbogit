@@ -54,7 +54,13 @@ use turbogit_domain::model::{Change, ChangeStatus, DisplayName, Root};
 /// Fixed width of the Commit panel (redesign 03, screen 01): the Commit
 /// window is exactly two zones — this fixed-width panel on the left and
 /// a flexible diff preview on the right.
-pub const COMMIT_PANEL_WIDTH: f32 = 340.0;
+///
+/// The column grew from 340 to 380 when the preview learned to fill its
+/// height: the authoring card is the one place a commit message, its meta
+/// row, and the staged-file tree share a column, and 40 more points buy the
+/// subject counter and Template/Clear room without taking a pane away from
+/// the diff.
+pub const COMMIT_PANEL_WIDTH: f32 = 380.0;
 
 /// Canonical bucket names. The staging sections (issue 20, screen 06) mirror
 /// Git's index: files with unstaged content under UNSTAGED, fully staged
@@ -199,6 +205,15 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         state.ensure_hunk_stats(&root_id);
     }
     sub_tab_strip(ui, state);
+    // Conflict tools come before the two-zone body, not after it. The
+    // two-zone cards now fill their region (the preview is a pane, not a
+    // content box), so a section rendered after them would be pushed below
+    // the viewport and a conflicted file would have no visible Resolve entry.
+    crate::ui::conflicts::render(ui, state);
+    if let Some(err) = &state.last_error {
+        ui.separator();
+        widgets::inline_error(ui, format!("⚠ {err}"));
+    }
     match state.ui.commit_subtab {
         CommitSubTab::LocalChanges => local_changes_body(ui, state),
         // ADR-0008 made these two labelled placeholders because the panes had
@@ -206,15 +221,6 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         // list, each with its verbs wired to the dispatch that does the work.
         CommitSubTab::Shelf => shelf_pane(ui, state),
         CommitSubTab::Stash => stash_pane(ui, state),
-    }
-
-    // Conflict resolution tools (ours / theirs / 3-way merge editor); the
-    // renderer no-ops while nothing is conflicted.
-    crate::ui::conflicts::render(ui, state);
-
-    if let Some(err) = &state.last_error {
-        ui.separator();
-        widgets::inline_error(ui, format!("⚠ {err}"));
     }
 }
 
@@ -325,9 +331,9 @@ fn two_zone(
     );
     right(&mut right_ui, state);
     // Advance the caller's cursor by the panes' *used* height, matching
-    // `ui.columns`: sections rendered after the body (e.g. the conflict
-    // resolution tools) must flow beneath the content, not below the full
-    // reserved rect (which would clip them past the window's bottom edge).
+    // `ui.columns`. The panes now claim the full region; a section that must
+    // sit beside them (conflicts, errors) renders before this layout rather
+    // than being pushed below the viewport.
     let max_height = left_ui.min_size().y.max(right_ui.min_size().y);
     ui.advance_cursor_after_rect(Rect::from_min_size(
         avail.min,
@@ -552,11 +558,11 @@ fn changelist_pane(ui: &mut Ui, state: &mut AppState) {
     // Redesign Phase 3: the file list is its own card, headed by the shared pane
     // header (R7), so the three live controls read as acting on this list rather
     // than as commit-box chrome.
-    widgets::card(ui, widgets::CardFrame::default(), |ui| {
+    widgets::card(ui, widgets::CardFrame::default().stretch_height(), |ui| {
         changes_card_header(ui, state);
 
         let Some(root_id) = state.selected_root.clone() else {
-            ui.colored_label(Color32::GRAY, "Select a repository to see changes.");
+            widgets::empty_state(ui, "Select a repository to see changes.");
             return;
         };
         if state.multi.by_id(&root_id).is_none() {
@@ -614,9 +620,8 @@ fn changes_tree(
     // Height-capped: the tree is the last region inside its card, so it fills
     // the rest of the pane rather than growing the card past the window
     // (redesign risk R1 — the action row it used to reserve room for now
-    // heads the card above it). Uses the available rect instead of the capped
-    // pane height so sections rendered after the two-zone body (e.g. conflict
-    // resolution tools) keep real geometry.
+    // heads the card above it). The available rect is the card's body, not a
+    // second pane-height guess.
     let remaining = ui.available_rect_before_wrap();
     let max_h = remaining.height().max(crate::theme::FILE_ROW_HEIGHT);
     egui::ScrollArea::vertical()
@@ -1778,7 +1783,11 @@ fn preview_and_editor_pane(ui: &mut Ui, state: &mut AppState) {
     // empty state. The card body is the diff pane, and the pane's **file row**
     // carries the `+N −M` counts (spec story 23) — and the header carries them
     // too. See [`diff_stats`] for why the header's copy is deliberate.
-    widgets::card(ui, widgets::CardFrame::default(), |ui| {
+    widgets::card(ui, widgets::CardFrame::default().stretch_height(), |ui| {
+        // The body's own rect, taken before the header lays anything out:
+        // the empty state is centered in the pane, not in whatever width
+        // the previous row's cursor happened to leave behind.
+        let body_rect = ui.max_rect();
         let preview = state.ui.preview_change.clone();
         preview_header(ui, state, preview.as_deref());
         match preview {
@@ -1787,9 +1796,34 @@ fn preview_and_editor_pane(ui: &mut Ui, state: &mut AppState) {
                 crate::ui::diff::render_diff(ui, state, &None, &None, &Some(path));
             }
             None => {
-                ui.colored_label(
-                    Color32::GRAY,
-                    "Select a changed file to preview its unified diff.",
+                // The card is a pane, not a content box: its empty state
+                // sits in the middle of the region the diff will occupy,
+                // so the preview reads as waiting rather than as a
+                // one-line footnote at the top of a void.
+                let galley = ui.painter().layout(
+                    "Select a changed file to preview its unified diff.".to_owned(),
+                    crate::theme::chrome_font(crate::theme::TYPE_BODY),
+                    Palette::INK_3,
+                    (body_rect.width() - 48.0).max(80.0),
+                );
+                let icon_size = 24.0;
+                let gap = 8.0;
+                let block_h = icon_size + gap + galley.size().y;
+                let top = body_rect.center().y - block_h / 2.0;
+                icons::paint_icon(
+                    ui.painter(),
+                    Pos2::new(body_rect.center().x - icon_size / 2.0, top),
+                    icon_size,
+                    Icon::FILE,
+                    Palette::INK_3,
+                );
+                ui.painter().galley(
+                    Pos2::new(
+                        body_rect.center().x - galley.size().x / 2.0,
+                        top + icon_size + gap,
+                    ),
+                    galley,
+                    Palette::INK_3,
                 );
             }
         }

@@ -79,7 +79,7 @@ pub fn drain_clipboard(ctx: &egui::Context, state: &mut AppState) {
 /// The comment step: one field, and the name it will produce.
 fn comment_step(ui: &mut Ui, state: &mut AppState) {
     let mut open = true;
-    egui::Window::new(LOCAL_CHANGES_VERB)
+    super::modal_window(egui::Window::new(LOCAL_CHANGES_VERB))
         .open(&mut open)
         .default_width(520.0)
         .show(&ui.ctx().clone(), |ui| {
@@ -134,7 +134,7 @@ fn settings(ui: &mut Ui, state: &mut AppState) {
         .as_ref()
         .map(|r| r.name())
         .unwrap_or_default();
-    egui::Window::new(format!("{SETTINGS_TITLE} · {root}"))
+    super::modal_window(egui::Window::new(format!("{SETTINGS_TITLE} · {root}")))
         .open(&mut open)
         .default_width(660.0)
         .show(&ui.ctx().clone(), |ui| {
@@ -316,7 +316,7 @@ pub fn created_patch_ask(ui: &egui::Ui, state: &mut AppState) {
     let name = ask.path.display_name_lossy_or(&ask.path.to_string_lossy());
     let root = ask.root.name();
     let mut open = true;
-    egui::Window::new("Patch created")
+    super::modal_window(egui::Window::new("Patch created"))
         .open(&mut open)
         .show(&ctx, |ui| {
             ui.label(format!("Wrote “{name}” from {root}."));

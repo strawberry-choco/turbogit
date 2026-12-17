@@ -25,7 +25,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         .and_then(|id| state.multi.by_id(id))
         .map(|r| format!("Manage remotes — {}", r.id.name()))
         .unwrap_or_else(|| "Manage remotes".to_string());
-    egui::Window::new(title)
+    super::modal_window(egui::Window::new(title))
         .open(&mut open)
         .show(&ctx, |ui| manage_remotes(ui, state));
     if !open {

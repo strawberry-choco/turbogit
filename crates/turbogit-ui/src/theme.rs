@@ -413,6 +413,17 @@ impl Palette {
         Color32::from_rgba_premultiplied(0x0d, 0x1d, 0x3c, 0x40)
     }
 
+    /// The dim a modal throws over the surface it covers, so one floating
+    /// window owns the screen instead of competing with the chrome behind it.
+    ///
+    /// A backdrop is not a surface: it is the *absence* of the surface behind
+    /// it, so it is translucent by definition and carries no ink of its own.
+    /// 150/255 ≈ 59% black — enough to recede the shell without erasing the
+    /// spatial context the modal is about (which file, which repo, which tab).
+    /// The value is a role, not a per-dialog tone: every modal gets the same
+    /// dim, and the one scrim painter is its only consumer.
+    pub const MODAL_SCRIM: Color32 = Color32::from_black_alpha(150);
+
     /// Sidebar surface (`#1B1C1E`): the left rail's own fill, painted by
     /// `ui::sidebar::show`. Deliberately darker than the app background it sits
     /// beside (1.03:1), so the rail reads as a distinct surface rather than as

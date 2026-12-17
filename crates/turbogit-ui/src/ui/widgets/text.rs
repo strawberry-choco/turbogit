@@ -18,7 +18,10 @@ use crate::theme::Palette;
 /// ordinary result look like a problem; not a `group_title`, the caller's heading; not
 /// `branch_tree_view::no_branches_state`, a call to action.
 pub fn empty_state(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(Palette::INK_3));
+    // `Label::wrap`, not `ui.label`: an empty state sits in whatever width the
+    // pane has left, and a sentence that overflows a narrow pane is a clipped
+    // state rather than an empty one.
+    ui.add(egui::Label::new(RichText::new(text).color(Palette::INK_3)).wrap());
 }
 
 /// Re-exported: the format is a git fact, not a widget one, but these names are

@@ -184,13 +184,20 @@ fn menu_action(h: &mut Harness<'_, AppState>, branch: &str, label: &str) {
     settle_quiet(h);
 }
 
-/// Ask for `branch`'s deletion, confirm it, and wait for the notification.
-fn delete(h: &mut Harness<'static, AppState>, branch: &str) {
-    menu_action(h, branch, "Delete branch");
+/// Confirm the deletion question already on screen, and wait for the
+/// notification. Split from [`delete`] so a caller that has already opened the
+/// question does not try to open a second one behind a modal that now blocks it.
+fn confirm_delete(h: &mut Harness<'static, AppState>, branch: &str) {
     h.get_by_label("OK").click();
     pump_until(h, "the delete notification is up", |s| {
         branch_gone(s, branch) && s.ui.branches_undo.is_some()
     });
+}
+
+/// Ask for `branch`'s deletion, confirm it, and wait for the notification.
+fn delete(h: &mut Harness<'static, AppState>, branch: &str) {
+    menu_action(h, branch, "Delete branch");
+    confirm_delete(h, branch);
 }
 
 /// The painted extent of a string, for geometry that has to say where the text
@@ -234,7 +241,9 @@ fn an_unmerged_delete_offers_its_commit_count_as_a_link_before_and_after() {
     assert_painted(&harness, "Delete local branch 'work'?");
     assert_painted(&harness, "View 3 unmerged commits");
 
-    delete(&mut harness, "work");
+    // The question is already open; answer it rather than opening a second
+    // menu behind the modal the first one raised.
+    confirm_delete(&mut harness, "work");
 
     // The same disclosure survives into the notification, beside the restore.
     assert_painted(&harness, "Deleted 'work'");

@@ -54,31 +54,45 @@ const PROBING: &str = "probing…";
 
 pub fn show(ui: &mut Ui, state: &mut AppState) {
     // The pane's skeleton is [`column_table::column_table_pane`], shared with submodules.
-    column_table::column_table_pane(
+    // Carding it is what makes Worktrees read as a peer of the Log's panes:
+    // the table's chrome is the shared pane header, and the surface under it
+    // is the shared content card, not the app background showing through.
+    widgets::card(
         ui,
-        state,
-        PaneTable {
-            title: "WORKTREES",
-            columns: &WORKTREE_COLUMNS,
-            loading: "Loading worktrees…",
-            empty: "No linked worktrees. Use “Add worktree” to check a branch out into its own directory.",
-            cached: |state, id| state.caches.worktrees(id).map(<[_]>::to_vec),
-            actions: &mut |ui, state| {
-                // The pane's one primary action, and the **only** blue in this pane —
-                // which is what makes the ref chip below it worth having.
-                //
-                // The *band-height* primary is the one, not a preference: a taller
-                // control in this slot makes the Worktrees header taller than every
-                // other pane's and pushes its own hairline down, which is what the
-                // cross-pane header-geometry ratchet in `tests/widget_library.rs`
-                // catches.
-                if widgets::compact_primary_button(ui, "Add worktree").clicked() {
-                    state.ui.dlg.wt_path.clear();
-                    state.ui.dlg.wt_branch.clear();
-                    state.ui.dialog = Some(Dialog::NewWorktree);
-                }
-            },
-            row: &mut worktree_row,
+        // Full-bleed padding on purpose: a tool pane's header is the shared
+        // R7 band, and a padded card would inset that band by 12 points while
+        // the Log's pane header stayed full width. The surface is still the
+        // content card; its content starts at the pane edge the column table
+        // already measures from.
+        widgets::CardFrame::default().padded(0).stretch_height(),
+        |ui| {
+            column_table::column_table_pane(
+                ui,
+                state,
+                PaneTable {
+                    title: "WORKTREES",
+                    columns: &WORKTREE_COLUMNS,
+                    loading: "Loading worktrees…",
+                    empty: "No linked worktrees. Use “Add worktree” to check a branch out into its own directory.",
+                    cached: |state, id| state.caches.worktrees(id).map(<[_]>::to_vec),
+                    actions: &mut |ui, state| {
+                        // The pane's one primary action, and the **only** blue in this pane —
+                        // which is what makes the ref chip below it worth having.
+                        //
+                        // The *band-height* primary is the one, not a preference: a taller
+                        // control in this slot makes the Worktrees header taller than every
+                        // other pane's and pushes its own hairline down, which is what the
+                        // cross-pane header-geometry ratchet in `tests/widget_library.rs`
+                        // catches.
+                        if widgets::compact_primary_button(ui, "Add worktree").clicked() {
+                            state.ui.dlg.wt_path.clear();
+                            state.ui.dlg.wt_branch.clear();
+                            state.ui.dialog = Some(Dialog::NewWorktree);
+                        }
+                    },
+                    row: &mut worktree_row,
+                },
+            );
         },
     );
 }

@@ -72,7 +72,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 
     let ctx = ui.ctx().clone();
     let mut open = state.ui.settings_open;
-    egui::Window::new("Settings")
+    super::modal_window(egui::Window::new("Settings"))
         .open(&mut open)
         .default_width(MODAL_WIDTH)
         .resizable(false)

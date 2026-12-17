@@ -208,17 +208,26 @@ pub fn render(ui: &mut Ui, state: &mut AppState) {
 /// behind the three-tier input gate:
 ///
 /// - **Tier 1** — a dimmed modal dialog (dialog, Settings, confirm prompt,
-///   conflict editor) is open: every shell shortcut is suppressed.
-/// - **Tier 2** — a floating popup (VCS operations, command palette,
-///   Branches) is open: the popup owns plain typing through its own widgets,
-///   and the R7 keys pause. The frozen five keep their dispatch-first
-///   contract — they read raw input before any widget by design
-///   (`redesign_polish.rs` pins it), so they still fire here; Alt+` stays
-///   live as the VCS popup's owning key and toggles it closed.
+///   conflict editor, Branches popup) is open: every shell shortcut is
+///   suppressed, and the passive chrome is disabled so the keyboard has a
+///   single owner.
+/// - **Tier 2** — a non-modal popup (VCS operations, command palette) is
+///   open: the popup owns plain typing through its own widgets, and the R7
+///   keys pause. The frozen five keep their dispatch-first contract — they
+///   read raw input before any widget by design (`redesign_polish.rs` pins
+///   it), so they still fire here; Alt+` stays live as the VCS popup's owning
+///   key and toggles it closed. The Branches popup is Tier 1: it is a modal
+///   surface and returns before any shortcut is read.
 /// - **Tier 3** — a text field holds keyboard focus: `/` goes to that input
 ///   instead of arming the file filter, while F7/Shift+F7 stay live (they
 ///   are not text keys).
 fn handle_shortcuts(ui: &mut Ui, state: &mut AppState) {
+    // A modal owns the keyboard, including the frozen five. The branch popup
+    // joined the modal layer when it got the scrim, so its rows own typing
+    // here as well; the VCS popup and the palette keep their tier-2 contract.
+    if super::modal_surface_open(state) {
+        return;
+    }
     let dialog_open = state.ui.dialog.is_some()
         || state.ui.settings_open
         || state.ui.confirm.is_some()

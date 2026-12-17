@@ -280,9 +280,9 @@ pub fn render(ui: &mut Ui, state: &mut AppState) {
     }
     let mut keep_open = true;
 
-    egui::Window::new("Resolve conflicts")
+    super::modal_window(egui::Window::new("Resolve conflicts"))
         .open(&mut keep_open)
-        .default_width(1100.0)
+        .default_width(super::modal_width(ui.ctx(), 1100.0))
         .show(ui.ctx(), |ui| {
             render_resolver_body(ui, state, &conflicted);
         });
@@ -307,9 +307,8 @@ fn render_overwrite_confirm(ui: &mut Ui, state: &mut AppState) {
         "yours"
     };
     let mut open = true;
-    egui::Window::new("Overwrite Changes")
+    super::modal_window(egui::Window::new("Overwrite Changes"))
         .open(&mut open)
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .resizable(false)
         .show(ui.ctx(), |ui| {
             ui.label("This file already has merged changes.");

@@ -16,11 +16,12 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use test_support::git_seed::repo_with_one_commit;
 use test_support::harness::{
-    assert_not_painted, assert_painted, settle, shell_harness, shell_harness_over,
+    assert_not_painted, assert_painted, filled_rects, settle, shell_harness, shell_harness_over,
 };
 use turbogit_app::persistence;
 use turbogit_app::state::{AppState, Tab};
 use turbogit_domain::model::{GitBackend, IncomingCheckInterval, VcsSettings};
+use turbogit_ui::theme::Palette;
 
 /// Harness over a real single-repo project so the shell (tab strip, repo
 /// header) renders — the Welcome page shows the tool tabs no more.
@@ -150,6 +151,35 @@ fn settings_modal_is_about_768px_wide() {
     assert!(
         (width - 768.0).abs() <= 8.0,
         "settings modal width {width} deviates from ~768px (spec §8.8)"
+    );
+}
+
+#[test]
+fn the_scrim_dims_the_shell_and_shell_clicks_do_not_land() {
+    let (mut harness, _project) = repo_harness();
+    settle(&mut harness);
+    let tab_before = harness.state().ui.tab;
+    open_settings(&mut harness);
+
+    let scrim = filled_rects(&harness)
+        .into_iter()
+        .find(|(_, fill)| *fill == Palette::MODAL_SCRIM)
+        .expect("an open modal paints the one scrim over the passive chrome");
+    assert!(
+        scrim.0.width() > 800.0 && scrim.0.height() > 500.0,
+        "the scrim must cover the work area, got {:?}",
+        scrim.0
+    );
+
+    // The Log tab is still painted behind the modal, but its click must not
+    // reach the shell: that is what "modal" means for a click as well as a
+    // shortcut.
+    harness.get_by_label("Log").click();
+    settle(&mut harness);
+    assert_eq!(
+        harness.state().ui.tab,
+        tab_before,
+        "a click on the shell behind an open modal must be swallowed"
     );
 }
 

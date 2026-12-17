@@ -143,12 +143,20 @@ fn log_harness_over(project: PathBuf) -> Harness<'static, AppState> {
     harness
 }
 
-/// The new-branch dialog's own row for `branch`. The branches pane paints rows
-/// with the same labels, and the dialog's rows sit leftmost.
-fn picker_row<'h>(harness: &'h Harness<'_, AppState>, branch: &'h str) -> egui_kittest::Node<'h> {
+/// The new-branch dialog's own row for `branch`, scoped to the modal window
+/// because the branches pane paints rows with the same labels behind it.
+fn picker_row<'h>(
+    harness: &'h Harness<'_, AppState>,
+    window: &'h str,
+    branch: &'h str,
+) -> egui_kittest::Node<'h> {
+    let window = harness
+        .get_by_role_and_label(egui::accesskit::Role::Window, window)
+        .rect();
     harness
         .query_all_by_label(branch)
         .filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+        .filter(|n| window.contains_rect(n.rect()))
         .min_by_key(|n| n.rect().left() as i32)
         .unwrap_or_else(|| panic!("the picker's {branch:?} row"))
 }
@@ -281,26 +289,10 @@ fn cherry_pick_opens_the_branch_picker_and_applies_onto_the_chosen_branch() {
             .is_disabled(),
         "the current branch is refused, and stays rendered rather than vanishing"
     );
-    // Since the branch-tree extraction the branches pane paints its rows as
-    // Buttons too, so "feature" matches twice; the picker's row is the one
-    // right of the leftmost branches pane.
-    let feature: Vec<_> = harness
-        .query_all_by_label_contains("feature")
-        .filter(|n| {
-            n.accesskit_node().role() == egui::accesskit::Role::Button
-                && n.accesskit_node().label().is_some_and(|l| l == "feature")
-        })
-        .collect();
-    assert!(
-        feature.len() >= 2,
-        "the picker row and the pane row must both exist: {}",
-        feature.len()
-    );
-    let mut sorted = feature;
-    sorted.sort_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
-    // The dialog's picker renders in a default-positioned Area at the far
-    // left; the pane's row sits right of the sidebar.
-    sorted.first().expect("picker row").click();
+    // The branches pane paints its rows as Buttons too, so "feature" matches
+    // twice; the picker is scoped to its modal window, not to the leftmost
+    // match, because the dialog is centered now.
+    picker_row(&harness, "Cherry-pick to branch", "feature").click();
     settle_quiet(&mut harness);
 
     wait_for(&mut harness, |s| {
@@ -469,10 +461,9 @@ fn the_branch_picker_offers_branches_while_the_base_is_a_commit() {
 
     // Picking a branch is the way out: it replaces the commit, closes the list,
     // and the row reads as a branch name again. The branches pane paints rows
-    // with the same labels, so the picker's row is the leftmost — the dialog is a
-    // default-positioned area at the far left (the same disambiguation the
-    // cherry-pick test above makes).
-    picker_row(&harness, "feature").click();
+    // with the same labels, so the picker is scoped to its modal window (the
+    // same disambiguation the cherry-pick test above makes).
+    picker_row(&harness, "New Branch", "feature").click();
     settle_quiet(&mut harness);
     assert_eq!(
         harness.state().ui.dlg.new_branch_base,

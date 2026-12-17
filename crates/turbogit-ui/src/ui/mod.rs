@@ -84,7 +84,97 @@ use crate::ui::components::{KitButton, kit_button};
 use egui::{Color32, Context, Ui};
 use turbogit_app::confirm;
 use turbogit_app::state::{AppState, Dialog, ToastKind};
+
+/// The one anchor every modal window uses. Modals are centered horizontally
+/// because a dialog that lands wherever egui's remembered position left it is
+/// a dialog the user has to hunt for; the top is pinned because a form that
+/// grows (Push's inline remote entry is the case) must grow downward, not
+/// re-center itself under the pointer that just clicked it.
+pub(crate) const MODAL_ANCHOR: egui::Align2 = egui::Align2::CENTER_TOP;
+/// The gap from the window's top edge to the modal's top edge. One named
+/// breathing room, not a per-dialog nudge.
+pub(crate) const MODAL_OFFSET: egui::Vec2 = egui::Vec2::new(0.0, 48.0);
+
+/// Wrap a window in the one modal rule. Every modal window in the app is built
+/// through this function; a bare `egui::Window::new` for a modal surface is a
+/// placement that will drift the moment the screen size changes.
+pub(crate) fn modal_window(window: egui::Window<'_>) -> egui::Window<'_> {
+    window.anchor(MODAL_ANCHOR, MODAL_OFFSET)
+}
+
+/// The modal's intended width, capped to the screen the modal is actually on.
+/// An 1100px resolver on an 800px window is not a modal the user can read; it
+/// is a window whose left pane is off-screen. The cap is the same 16px side
+/// gutter on every modal, so the rule is one arithmetic rather than a
+/// per-dialog `min()`.
+pub(crate) fn modal_width(ctx: &Context, intended: f32) -> f32 {
+    (ctx.content_rect().width() - 32.0).min(intended).max(320.0)
+}
+
+/// Whether the frame has a modal surface that owns focus.
+///
+/// This is the input gate, not a list of surfaces to paint: the passive chrome
+/// is rendered inside a disabled scope when this returns true, and the scrim is
+/// painted before the modal windows so the two cannot disagree about whether
+/// the shell is behind glass.
+pub(crate) fn modal_surface_open(state: &AppState) -> bool {
+    state.ui.dialog.is_some()
+        || state.ui.branches_popup
+        || state.ui.settings_open
+        || state.ui.confirm.is_some()
+        || state.ui.conflict_open.is_some()
+        || state.ui.conflict_resolver_open
+        || state.ui.conflict_overwrite_pending.is_some()
+        || state.ui.smart_rule_editor_open
+        || state.ui.bulk_op.is_some()
+        || state.ui.bulk_run.is_some()
+        || state.ui.cherry_run.is_some()
+        || state.ui.push_rejection.is_some()
+        || state.ui.branch_divergence.is_some()
+        || state.ui.patch_created.is_some()
+}
+
+/// Paint the one modal backdrop into the shell's own layer. A layer painter,
+/// not an `Area`: a full-screen area is a hit-test participant even when it is
+/// non-interactable, and a backdrop must not be one. The input gate is
+/// `Ui::disable()` on the passive chrome, not this rectangle.
+fn paint_modal_scrim(ctx: &Context) {
+    ctx.layer_painter(egui::LayerId::background()).rect_filled(
+        ctx.content_rect(),
+        egui::CornerRadius::ZERO,
+        Palette::MODAL_SCRIM,
+    );
+}
+
 pub fn render(ui: &mut Ui, state: &mut AppState) {
+    let modal_at_start = modal_surface_open(state);
+    if modal_at_start {
+        // Disable the whole passive chrome, not just its pointer surface:
+        // a modal that leaves a keyboard-focusable widget behind it is modal
+        // in name only. `enabled` propagates through every `new_child` the
+        // shell and its popups create.
+        ui.scope(|ui| {
+            ui.disable();
+            passive_chrome(ui, state);
+        });
+    } else {
+        passive_chrome(ui, state);
+    }
+
+    // A shell shortcut can open a dialog while the passive chrome is already
+    // rendering. Re-read the gate after it: the scrim must be painted in the
+    // same frame the window first appears, even if the background gets its
+    // disabled styling one frame later.
+    if modal_at_start || modal_surface_open(state) {
+        paint_modal_scrim(ui.ctx());
+    }
+    floating_surfaces(ui, state);
+}
+
+/// Banner, shell, and the non-modal popups: everything a modal dims and
+/// disables. The clipboard drain stays here because it is a `Context` act with
+/// no focus plane.
+fn passive_chrome(ui: &mut Ui, state: &mut AppState) {
     // Banner strip (issue #02): when set, paints a severity-tinted
     // strip with deep-link actions above the shell. This is the app-wide
     // host; the accent strip itself is `widgets::accent_bar`.
@@ -94,8 +184,8 @@ pub fn render(ui: &mut Ui, state: &mut AppState) {
     // The five frozen shortcuts (ADR-0009) dispatch inside the shell.
     shell::render(ui, state);
 
-    // Floating surfaces.
-    branch_widget::branches_popup(ui, state);
+    // Non-modal popups. Branches is deliberately not here: it opens as a
+    // search-and-choose surface and joins the modal layer below.
     popups::vcs_operations(ui, state);
     popups::command_palette(ui, state);
     // Workspace picker (issue #34): painted after the shell and after the
@@ -106,6 +196,15 @@ pub fn render(ui: &mut Ui, state: &mut AppState) {
     // drained on every frame, because the route that copies opens no dialog and so
     // would never reach a drain living inside one.
     create_patch::drain_clipboard(ui.ctx(), state);
+}
+
+/// Every modal surface, painted in the order it must stack. The scrim is
+/// already on screen when this runs.
+fn floating_surfaces(ui: &mut Ui, state: &mut AppState) {
+    // Branches is a search-and-choose surface with its own Esc path; it joins
+    // the modal layer so choosing a branch cannot be interleaved with shell
+    // clicks behind it.
+    branch_widget::branches_popup(ui, state);
     if let Some(d) = state.ui.dialog {
         if d == Dialog::Push {
             // Issue #20: the redesigned push dialog lives in its own module.
@@ -172,6 +271,10 @@ pub fn render(ui: &mut Ui, state: &mut AppState) {
     // and failed in others. Rendered after the monitor it refers to, so the
     // offer floats above the run whose per-root rows named the failure.
     branch_divergence::render(ui, state);
+    // The two conflict surfaces are peers of the dialogs, not of the tool
+    // window that opens them: both are modal, and both render here so the
+    // modal gate cannot disable the window it just opened.
+    conflicts::render_merge_editor(ui, state);
     // Redesigned conflict resolver (issue #22, screen 07): dedicated tool
     // window reachable from the Commit tool window's "Resolve…" entry and
     // from the bulk monitor's Resolve deep link.
@@ -256,9 +359,8 @@ fn render_confirm(ui: &mut Ui, state: &mut AppState) {
     };
     let ctx = ui.ctx().clone();
     let mut open = true;
-    egui::Window::new("Confirm")
+    modal_window(egui::Window::new("Confirm"))
         .open(&mut open)
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .resizable(false)
         // A pending confirmation is answered, not hunted for, so it outranks every
         // ordinary window: the surface that armed it — `Get from Branch`'s rung list

@@ -71,7 +71,7 @@ pub fn render(ui: &mut Ui, state: &mut AppState) {
     let title = window_title(&rejection.outcome);
     let message = outcome_message(&rejection, &state.settings);
     let mut open = true;
-    egui::Window::new(&title)
+    super::modal_window(egui::Window::new(&title))
         .id(egui::Id::new("push_rejected"))
         .open(&mut open)
         .default_width(480.0)

@@ -1679,10 +1679,17 @@ fn a_repo_with_no_remote_offers_define_remote_where_the_name_would_be() {
         "the link stands where the name would be, not left of its label"
     );
     // …and no empty field is painted on that row: the row's only filled rect
-    // would be a `TextEdit` background.
+    // would be a `TextEdit` background. Ignore the full-screen scrim and the
+    // shell's own small marks; a field is a wide, control-height fill.
+    let window_rect = h
+        .get_by_role_and_label(egui::accesskit::Role::Window, "Push")
+        .rect();
     assert!(
         filled_rects(&h)
             .into_iter()
+            // A field is inside the panel; ignore the shell and the full-screen
+            // scrim, both of which paint behind it.
+            .filter(|(rect, _)| window_rect.contains_rect(*rect))
             .all(|(rect, _)| (rect.center().y - remote_row).abs() > 6.0),
         "a remote-less panel paints a link, not a field"
     );

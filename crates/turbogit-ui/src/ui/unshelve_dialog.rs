@@ -61,7 +61,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
         }
         None => UNSHELVE_KEEP.to_string(),
     };
-    egui::Window::new(title)
+    super::modal_window(egui::Window::new(title))
         .open(&mut open)
         .default_width(460.0)
         .show(&ctx, |ui| body(ui, state));
