@@ -8,6 +8,10 @@ support.
 In-process libgit2 (`git2`) as the primary backend with the system `git` CLI as
 fallback for sync/credential operations.
 
+## Demo
+
+https://github.com/user-attachments/assets/af61dcbb-e871-422c-9575-47a1c95eea84
+
 ## Build and run
 
 ```sh
