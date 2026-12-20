@@ -10,7 +10,7 @@ fallback for sync/credential operations.
 
 ## Demo
 
-https://github.com/user-attachments/assets/af61dcbb-e871-422c-9575-47a1c95eea84
+https://github.com/user-attachments/assets/22a2b769-4630-4694-aade-66aea72131bf
 
 ## Build and run
 
